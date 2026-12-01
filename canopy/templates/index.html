@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block body %}
+    <h1>Workload register</h1>
+    <form class="search" method="get">
+        <label for="q">Find a workload, resource or team</label>
+        <div>
+            <input id="q"
+                   name="q"
+                   type="search"
+                   value="{{ q }}"
+                   placeholder="Resource name or Azure ID">
+            <button>Search</button>
+        </div>
+    </form>
+    <nav class="queues" aria-label="Review queues">
+        <a href="{{ url_for('index',q=q) }}"
+           {% if not queue %}aria-current="page"{% endif %}>All <b>{{ counts.values()|sum }}</b>
+        </a>
+        {% for label,count in counts.items() %}
+            <a href="{{ url_for('index',q=q,queue=label) }}"
+               {% if queue==label %}aria-current="page"{% endif %}>{{ label }} <b>{{ count }}</b>
+            </a>
+        {% endfor %}
+    </nav>
+    <div class="table">
+        <table>
+            <thead>
+                <tr>
+                    <th>Workload</th>
+                    <th>Support team</th>
+                    <th>Review</th>
+                    <th>Resources</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for w in items %}
+                    <tr>
+                        <td>
+                            <a href="{{ url_for('detail',wid=w.id) }}">{{ w.name }}</a>
+                            <small>{{ w.sub }}</small>
+                            {% for r in w.matches %}
+                                <small>{{ r.name }}{% if r.id in w.exclusions %} · Excluded from this ownership confirmation{% endif %}
+                                </small>
+                            {% endfor %}
+                        </td>
+                        <td>{{ cfg.teams[w.assigned].name if w.assigned else 'Unassigned' }}</td>
+                        <td>
+                            <span class="status">{{ w.status }}</span>
+                        </td>
+                        <td>{{ w.members|length }}</td>
+                    </tr>
+                {% else %}
+                    <tr>
+                        <td colspan="4">No matching workloads.</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+{% endblock %}

@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}{{ w.name }}{% endblock %}
+{% block body %}
+    <a href="/">← Workloads</a>
+    <h1>{{ w.name }}</h1>
+    <p>{{ w.sub }}</p>
+    <section>
+        <h2>Ownership</h2>
+        <dl>
+            <dt>Review</dt>
+            <dd>
+                {{ w.status }}
+            </dd>
+            <dt>Support team</dt>
+            <dd>
+                {{ cfg.teams[w.assigned].name if w.assigned else 'Unassigned' }}
+            </dd>
+            <dt>Contact</dt>
+            <dd>
+                {{ cfg.teams[w.assigned].contact if w.assigned else 'Unknown' }}
+            </dd>
+            <dt>Last confirmation</dt>
+            <dd>{{ w.confirmed or 'Requires confirmation' }}{% if w.reviewer %} · {{ w.reviewer }}{% endif %}
+            </dd>
+            <dt>Data classification</dt>
+            <dd>
+                {{ cfg.classification.get(w.classification,'Unknown') }}
+            </dd>
+            <dt>Business impact</dt>
+            <dd>
+                {{ cfg.criticality.get(w.criticality,'Unknown') }}
+            </dd>
+        </dl>
+        <h3>Evidence from inventory tags</h3>
+        {% for field,votes in w.evidence.items() %}
+            <p>
+                <strong>{{ field|capitalize }}</strong> · {% for val,count in votes.items() %}{{ val }} ({{ count }}){% if not loop.last %}, {% endif %}
+{% else %}Unknown{% endfor %}
+    </p>
+{% endfor %}
+</section>
+<form method="post" action="{{ url_for('review',wid=w.id) }}">
+    <input type="hidden" name="csrf" value="{{ session.csrf }}">
+    <input type="hidden" name="revision" value="{{ w.revision }}">
+    <section>
+        <h2>Workload resources</h2>
+        <p>Public network access comes from the Azure resource configuration. An enabled value alone does not establish internet reachability.</p>
+        <div class="table">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Resource</th>
+                        <th>Public network access</th>
+                        <th>Exclude from tagging</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for r in w.members %}
+                        <tr>
+                            <td>
+                                {{ r.name }}<small>{{ r.kind }}</small>
+                            </td>
+                            <td>{{ r.posture }}</td>
+                            <td>
+                                <input type="checkbox"
+                                       name="exclude"
+                                       value="{{ r.id }}"
+                                       aria-label="Exclude {{ r.name }}"
+                                       {% if r.id in w.exclusions %}checked{% endif %}
+                                       {% if w.assigned not in g.teams %}disabled{% endif %}>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+    {% if w.assigned in g.teams %}
+        <section>
+            <h2>Team review</h2>
+            {% for field,label in [('classification','What data does this workload handle?'),('criticality','What happens if it goes offline?')] %}
+                <label>
+                    {{ label }}
+                    <select name="{{ field }}">
+                        {% set selected = w[field] or w['suggested_'+field] %}
+                        <option value="unknown">Unknown</option>
+                        {% for k,v in cfg[field].items() %}
+                            <option value="{{ k }}" {% if selected==k %}selected{% endif %}>{{ v }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+            {% endfor %}
+            <button name="action" value="confirm">Confirm workload</button>
+        </section>
+    {% endif %}
+    <section>
+        <h2>Route to another team</h2>
+        <label>
+            New support team
+            <select name="team">
+                <option value="">Choose team</option>
+                {% for k,t in cfg.teams.items() if k != w.assigned %}
+                    <option value="{{ k }}">{{ t.name }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <button class="secondary" name="action" value="redirect">Send for review</button>
+    </section>
+</form>
+{% if g.ops and w.status=="Confirmed" %}
+    <form method="post" action="{{ url_for('preview',wid=w.id) }}">
+        <input type="hidden" name="csrf" value="{{ session.csrf }}">
+        <button>Preview tag changes</button>
+    </form>
+{% endif %}
+{% endblock %}

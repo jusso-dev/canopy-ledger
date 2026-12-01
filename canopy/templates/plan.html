@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Tag changes{% endblock %}
+{% block body %}
+    <a href="{{ url_for('detail',wid=w.id) }}">← {{ w.name }}</a>
+    {% if results is none %}
+        <h1>Tag change preview</h1>
+        {% for entry in entries %}
+            <section>
+                <h2 class="rid">{{ entry.id }}</h2>
+                {% if entry.unavailable %}
+                    <p>Tag values unavailable ({{ entry.unavailable }}). This resource will be skipped.</p>
+                {% else %}
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Tag</th>
+                                <th>Current</th>
+                                <th>Proposed</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for k, pair in entry.changes.items() %}
+                                <tr>
+                                    <td>{{ k }}</td>
+                                    <td>{{ pair[0] if pair[0] is not none else 'Absent' }}</td>
+                                    <td>{{ pair[1] }}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                {% endif %}
+            </section>
+        {% else %}
+            <p>All included resources already match the confirmed answers.</p>
+        {% endfor %}
+        {% set writable = entries|rejectattr("unavailable","defined")|list %}
+        {% if writable %}
+            <form method="post" action="{{ url_for('write',pid=pid) }}">
+                <input type="hidden" name="csrf" value="{{ session.csrf }}">
+                <button>Apply to {{ writable|length }} resource(s)</button>
+            </form>
+        {% endif %}
+    {% else %}
+        <h1>Tag change results</h1>
+        {% for rid,state in results %}
+            <p class="rid">
+                <strong>{{ state }}</strong> · {{ rid }}
+            </p>
+        {% endfor %}
+    {% endif %}
+{% endblock %}

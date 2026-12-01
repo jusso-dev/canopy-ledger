@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Audit history{% endblock %}
+{% block body %}
+    <h1>Audit history</h1>
+    <div class="table">
+        <table>
+            <thead>
+                <tr>
+                    <th>Time (UTC)</th>
+                    <th>Actor</th>
+                    <th>Event</th>
+                    <th>Workload and detail</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in rows %}
+                    <tr>
+                        <td>{{ r.at }}</td>
+                        <td>{{ r.actor }}</td>
+                        <td>{{ r.event }}</td>
+                        <td class="rid">
+                            {{ r.workload or 'Inventory' }}<small>{{ r.detail }}</small>
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if rows|length==100 %}
+        <a href="{{ url_for('history',before=rows[-1].seq) }}">Older events</a>
+    {% endif %}
+{% endblock %}
