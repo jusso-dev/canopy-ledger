@@ -27,6 +27,8 @@ export interface DemoActorOption {
 export interface SessionInfo {
   mode: "demo" | "azure";
   actor: string;
+  displayName?: string | null;
+  userPrincipalName?: string | null;
   isOperator: boolean;
   teams: string[];
   csrfToken: string;

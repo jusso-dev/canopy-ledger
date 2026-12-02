@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, ApiError } from "../api/client";
+import { api, ApiError, notifyUnauthorized } from "../api/client";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { StatusBadge } from "../components/StatusBadge";
 import type { SessionInfo, WorkloadView } from "../types/canopy";
@@ -8,6 +8,8 @@ import type { SessionInfo, WorkloadView } from "../types/canopy";
 interface WorkloadDetailPageProps {
   session: SessionInfo;
 }
+
+const COPY_FEEDBACK_MS = 2000;
 
 export function WorkloadDetailPage({ session }: WorkloadDetailPageProps) {
   const { wid = "" } = useParams();
@@ -23,6 +25,16 @@ export function WorkloadDetailPage({ session }: WorkloadDetailPageProps) {
   const [criticality, setCriticality] = useState("unknown");
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [redirectTeam, setRedirectTeam] = useState("");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const syncFormState = useCallback((w: WorkloadView) => {
     setClassification(w.classification || w.suggestedClassification || "unknown");
@@ -39,6 +51,9 @@ export function WorkloadDetailPage({ session }: WorkloadDetailPageProps) {
       setWorkload(w);
       syncFormState(w);
     } catch (err) {
+      if (err instanceof ApiError && err.isUnauthorized) {
+        notifyUnauthorized();
+      }
       setWorkload(null);
       setError(err instanceof ApiError ? err.message : "Failed to load workload");
     } finally {
@@ -49,6 +64,23 @@ export function WorkloadDetailPage({ session }: WorkloadDetailPageProps) {
   useEffect(() => {
     void loadWorkload();
   }, [loadWorkload, session.actor]);
+
+  async function handleCopyResourceId(resourceId: string) {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(resourceId);
+      }
+      setCopiedId(resourceId);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedId((current) => (current === resourceId ? null : current));
+      }, COPY_FEEDBACK_MS);
+    } catch {
+      setError("Unable to copy resource ID to clipboard.");
+    }
+  }
 
   if (loading && !workload) {
     return <p>Loading workload...</p>;
@@ -96,6 +128,9 @@ export function WorkloadDetailPage({ session }: WorkloadDetailPageProps) {
       syncFormState(updated);
       setNotice("Workload ownership and governance answers confirmed.");
     } catch (err) {
+      if (err instanceof ApiError && err.isUnauthorized) {
+        notifyUnauthorized();
+      }
       setError(err instanceof ApiError ? err.message : "Confirmation failed");
     } finally {
       setSubmitting(false);
@@ -120,6 +155,9 @@ export function WorkloadDetailPage({ session }: WorkloadDetailPageProps) {
       });
       navigate("/");
     } catch (err) {
+      if (err instanceof ApiError && err.isUnauthorized) {
+        notifyUnauthorized();
+      }
       setError(err instanceof ApiError ? err.message : "Redirect failed");
     } finally {
       setSubmitting(false);
@@ -201,24 +239,45 @@ export function WorkloadDetailPage({ session }: WorkloadDetailPageProps) {
               </tr>
             </thead>
             <tbody>
-              {workload.members.map((r) => (
-                <tr key={r.id}>
-                  <td>
-                    {r.name}
-                    <small>{r.kind}</small>
-                  </td>
-                  <td>{r.posture}</td>
-                  <td>
-                    <input
-                      type="checkbox"
-                      aria-label={`Exclude ${r.name}`}
-                      checked={excluded.has(r.id)}
-                      disabled={!canConfirm || submitting}
-                      onChange={() => toggleExclusion(r.id)}
-                    />
-                  </td>
-                </tr>
-              ))}
+              {workload.members.map((r) => {
+                const isCopied = copiedId === r.id;
+                return (
+                  <tr key={r.id}>
+                    <td>
+                      <div className="resource-name">{r.name}</div>
+                      <small>{r.kind}</small>
+                      <div className="resource-actions">
+                        <button
+                          type="button"
+                          className="compact-action"
+                          title={r.id}
+                          onClick={() => void handleCopyResourceId(r.id)}
+                        >
+                          {isCopied ? "Copied!" : "Copy ID"}
+                        </button>
+                        <a
+                          className="compact-action-link"
+                          href={`https://portal.azure.com/#resource${r.id}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Azure Portal <span aria-hidden="true">↗</span>
+                        </a>
+                      </div>
+                    </td>
+                    <td>{r.posture}</td>
+                    <td>
+                      <input
+                        type="checkbox"
+                        aria-label={`Exclude ${r.name}`}
+                        checked={excluded.has(r.id)}
+                        disabled={!canConfirm || submitting}
+                        onChange={() => toggleExclusion(r.id)}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

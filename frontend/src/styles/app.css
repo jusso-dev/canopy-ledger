@@ -66,6 +66,13 @@ header a:hover {
   letter-spacing: -0.03em;
 }
 
+.identity-group {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
 .actor-chip {
   font-size: 0.82rem;
   background: rgba(255, 255, 255, 0.14);
@@ -73,6 +80,38 @@ header a:hover {
   border-radius: 999px;
   padding: 0.2rem 0.7rem;
   color: #eef5f1;
+}
+
+.team-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.team-badge {
+  font-size: 0.76rem;
+  font-weight: 600;
+  background: rgba(182, 226, 198, 0.18);
+  border: 1px solid rgba(182, 226, 198, 0.36);
+  border-radius: 999px;
+  padding: 0.16rem 0.58rem;
+  color: #dff5e6;
+}
+
+.sign-out-link {
+  font-size: 0.84rem;
+  padding: 0.22rem 0.65rem;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  color: #ffffff;
+  text-decoration: none;
+  transition: background 0.15s ease;
+}
+
+.sign-out-link:hover {
+  background: rgba(255, 255, 255, 0.14);
+  text-decoration: none;
 }
 
 main {
@@ -164,6 +203,162 @@ button.secondary {
 
 button.secondary:hover:not(:disabled) {
   background: #eef4ef;
+}
+
+.button-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+  font-weight: 600;
+  padding: 0.5rem 0.9rem;
+  border-radius: 6px;
+  border: 1px solid #235b47;
+  background: #235b47;
+  color: #ffffff;
+  text-decoration: none;
+  transition: background 0.15s ease;
+}
+
+.button-link:hover {
+  background: #1b4a3a;
+  text-decoration: none;
+}
+
+.button-link.secondary {
+  background: #ffffff;
+  color: #235b47;
+  border-color: #85978c;
+}
+
+.button-link.secondary:hover {
+  background: #eef4ef;
+}
+
+.button-link.compact {
+  padding: 0.36rem 0.72rem;
+  font-size: 0.88rem;
+}
+
+.filter-toolbar {
+  background: #ffffff;
+  border: 1px solid #d4ddd5;
+  border-radius: 8px;
+  padding: 1rem 1.15rem;
+  display: grid;
+  gap: 0.9rem;
+}
+
+.search-form label {
+  margin-top: 0;
+}
+
+.facet-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+}
+
+.facet-field {
+  display: flex;
+  flex-direction: column;
+  min-width: 12.5rem;
+  flex: 1 1 13rem;
+  max-width: 20rem;
+}
+
+.facet-field label {
+  margin: 0 0 0.3rem;
+  font-size: 0.86rem;
+  color: #264335;
+}
+
+.facet-field select {
+  background: #ffffff;
+  width: 100%;
+}
+
+.export-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.filter-summary {
+  margin-bottom: 0.65rem;
+}
+
+.resource-name {
+  font-weight: 600;
+}
+
+.resource-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  margin-top: 0.4rem;
+}
+
+.compact-action,
+.compact-action-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 0.24rem 0.55rem;
+  border-radius: 5px;
+  border: 1px solid #b8c7bc;
+  background: #f4f7f4;
+  color: #1f4f3d;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.compact-action:hover,
+.compact-action-link:hover {
+  background: #e4efe7;
+  border-color: #7ea58c;
+  text-decoration: none;
+}
+
+.auth-gate-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.auth-gate-main {
+  flex: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: clamp(2.5rem, 8vh, 5rem);
+}
+
+.auth-gate-card {
+  width: min(100%, 34rem);
+  padding: 1.75rem 2rem;
+  box-shadow: 0 8px 24px rgba(21, 45, 40, 0.06);
+}
+
+.auth-gate-card h1 {
+  font-size: clamp(1.65rem, 3.5vw, 2.15rem);
+  margin-top: 0.2rem;
+}
+
+.auth-gate-eyebrow {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #235b47;
 }
 
 section,
@@ -297,6 +492,20 @@ small,
   color: #164830;
 }
 
+.banner-warning {
+  background: #fef5e1;
+  border: 1px solid #e2be70;
+  color: #6b3f04;
+  flex-wrap: wrap;
+}
+
+.banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
 dl {
   display: grid;
   grid-template-columns: minmax(8rem, 13rem) 1fr;
@@ -368,7 +577,23 @@ footer select {
   dl {
     grid-template-columns: 1fr;
   }
-  section {
+  section,
+  .filter-toolbar {
     padding: 0.95rem;
+  }
+  .auth-gate-card {
+    padding: 1.25rem;
+  }
+  .facet-field {
+    max-width: none;
+    min-width: 100%;
+  }
+  .export-actions {
+    margin-left: 0;
+    width: 100%;
+  }
+  .banner {
+    flex-direction: column;
+    align-items: flex-start;
   }
 }

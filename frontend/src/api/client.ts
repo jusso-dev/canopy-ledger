@@ -12,11 +12,31 @@ import type {
 
 export class ApiError extends Error {
   status: number;
+  readonly isUnauthorized: boolean;
+  readonly isForbidden: boolean;
 
   constructor(status: number, message: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.isUnauthorized = status === 401;
+    this.isForbidden = status === 403;
+  }
+}
+
+type UnauthorizedListener = () => void;
+const unauthorizedListeners = new Set<UnauthorizedListener>();
+
+export function subscribeUnauthorized(listener: UnauthorizedListener): () => void {
+  unauthorizedListeners.add(listener);
+  return () => {
+    unauthorizedListeners.delete(listener);
+  };
+}
+
+export function notifyUnauthorized(): void {
+  for (const listener of unauthorizedListeners) {
+    listener();
   }
 }
 
@@ -56,7 +76,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       parsed && typeof parsed === "object" && "error" in parsed && typeof (parsed as { error: unknown }).error === "string"
         ? (parsed as { error: string }).error
         : `Request failed with HTTP ${response.status}`;
-    throw new ApiError(response.status, message);
+    const error = new ApiError(response.status, message);
+    if (error.isUnauthorized) {
+      notifyUnauthorized();
+    }
+    throw error;
   }
 
   return parsed as T;

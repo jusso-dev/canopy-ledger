@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, ApiError } from "../api/client";
+import { api, ApiError, notifyUnauthorized } from "../api/client";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { StatusBadge } from "../components/StatusBadge";
 import type { ApplyPlanResponse, PlanPreviewResponse, SessionInfo } from "../types/canopy";
@@ -27,6 +27,9 @@ export function TagPlanPage({ session }: TagPlanPageProps) {
         const res = await api.previewPlan(wid);
         if (active) setPreview(res);
       } catch (err) {
+        if (err instanceof ApiError && err.isUnauthorized) {
+          notifyUnauthorized();
+        }
         if (active) {
           setError(err instanceof ApiError ? err.message : "Failed to preview tag changes");
         }
@@ -48,6 +51,9 @@ export function TagPlanPage({ session }: TagPlanPageProps) {
       const res = await api.applyPlan(preview.planId);
       setApplied(res);
     } catch (err) {
+      if (err instanceof ApiError && err.isUnauthorized) {
+        notifyUnauthorized();
+      }
       setError(err instanceof ApiError ? err.message : "Failed to apply tag changes");
     } finally {
       setApplying(false);

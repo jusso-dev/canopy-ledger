@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, ApiError } from "../api/client";
+import { api, ApiError, notifyUnauthorized } from "../api/client";
 import { ErrorBanner } from "../components/ErrorBanner";
 import type { AuditEntry, SessionInfo } from "../types/canopy";
 
@@ -27,6 +27,9 @@ export function AuditHistoryPage({ session }: AuditHistoryPageProps) {
           setNextBefore(res.nextBefore);
         }
       } catch (err) {
+        if (err instanceof ApiError && err.isUnauthorized) {
+          notifyUnauthorized();
+        }
         if (active) {
           setError(err instanceof ApiError ? err.message : "Failed to load audit history");
         }
@@ -50,6 +53,9 @@ export function AuditHistoryPage({ session }: AuditHistoryPageProps) {
       setHasMore(res.hasMore);
       setNextBefore(res.nextBefore);
     } catch (err) {
+      if (err instanceof ApiError && err.isUnauthorized) {
+        notifyUnauthorized();
+      }
       setError(err instanceof ApiError ? err.message : "Failed to load older events");
     } finally {
       setLoading(false);
