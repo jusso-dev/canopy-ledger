@@ -1,42 +1,38 @@
 # Single-tenant Azure deployment
 
-Use a dedicated pilot resource group with representative workloads and a nominated reviewer. Azure hosting, Teams workflows, and identity configuration are tenant-operated. Local verification uses synthetic data. Record live results in [tenant acceptance issue #11](https://github.com/jusso-dev/canopy-ledger/issues/11).
+Use a dedicated pilot resource group with representative workloads and a nominated reviewer. Azure hosting, Teams workflows, and identity configuration are tenant-operated. Local verification uses synthetic data. Record live tenant acceptance results in [issue #11](https://github.com/jusso-dev/canopy-ledger/issues/11).
 
-## Container architecture and hosting
+## Infrastructure-as-Code (`infra/`)
 
-Canopy Ledger ships as two containers:
+Deploy the containerized stack using the modular Bicep templates in [infra/main.bicep](../infra/main.bicep):
 
-1. **Backend (`backend/Dockerfile`)**: C# (.NET 10) Azure Functions isolated worker (`mcr.microsoft.com/azure-functions/dotnet-isolated:4-dotnet-isolated10.0`) exposing `/api/*`.
-2. **Frontend (`frontend/Dockerfile`)**: React + TypeScript SPA served by Nginx, forwarding `/api/*` to the backend container.
+- **Azure Container Registry** (`infra/modules/registry.bicep`) with admin user disabled and `AcrPull` granted to the user-assigned Managed Identity.
+- **Azure Key Vault** (`infra/modules/keyvault.bicep`) with RBAC authorization for Teams workflow URLs, `tenant.json`, and Entra Easy Auth secret references.
+- **Azure Container Apps** (`infra/modules/container-apps.bicep`):
+  - **Backend container** (`backend/Dockerfile`): C# (.NET 10) Azure Functions isolated worker on **internal-only** ingress (port `80`), health probes on `/api/health`, Key Vault secret bindings, and Managed Identity.
+  - **Frontend container** (`frontend/Dockerfile`): non-root Nginx serving the React SPA (port `8080`) on **external HTTPS** ingress with Microsoft Entra ID Easy Auth (`authConfigs`) forwarding `/api/*` to the backend's internal FQDN.
 
-### Host and identity
+See [infra/README.md](../infra/README.md) for `az deployment group what-if`, secret population, and RBAC commands (`Reader` on subscriptions, `Tag Contributor` on approved pilot resource groups).
 
-1. Deploy the containers to **Azure Container Apps** (recommended: external HTTPS ingress on the React/Nginx frontend, internal ingress on the C# Functions backend) or an **Azure Functions Linux container** fronted by an authenticated static host.
-2. Turn on **Authentication (Easy Auth)** with the Microsoft Entra identity provider using a single-tenant app registration, tenant-specific issuer, and this app's audience. Require authentication for all routes, enable HTTPS Only, and redirect unauthenticated browser users to sign-in. Ensure the backend container is only reachable through the authenticated boundary because it trusts the injected `X-MS-CLIENT-PRINCIPAL` header.
-3. Enable a managed identity on the backend container. Grant **Reader** at each inventory subscription. Grant **Tag Contributor** only on approved pilot resource groups or resources. User-assigned identity is supported via `managed_identity_client_id` in the tenant configuration.
-4. Copy `examples/tenant.json` to a mounted secret volume or private storage path. Replace every example identifier. `operators` and team `members` take **user object IDs** from this tenant.
-5. Set:
-   - `CANOPY_MODE=azure`
-   - `CANOPY_CONFIG` to the mounted JSON config path (e.g. `/config/tenant.json`)
-   - `CANOPY_DB` to a persistent writable volume path (e.g. `/data/canopy.sqlite`)
-   - Keep `CANOPY_ALLOW_CONTAINER_DEMO` unset or `false` in production.
-   - Run a single backend replica against the SQLite file until migrating to Azure SQL / PostgreSQL (tracked in backlog issues).
-6. Set `public_url` to the authenticated HTTPS origin. Choose three distinct `tag_keys` matching your tagging convention and define plain-language answers for `classification` and `criticality`.
+## Configuration & persistence
 
-## Teams and scheduled operation
+1. Copy [examples/tenant.json](../examples/tenant.json) and replace all placeholder GUIDs.
+   - `operators` / `operator_group_id` control Operations access.
+   - Team `members` / `entra_group_id` control scoped reviewer access. When using Entra security groups, grant the backend Managed Identity least-privilege Microsoft Graph read permission (`GroupMember.Read.All`) so `checkMemberGroups` succeeds.
+   - Optionally configure `reminder_days`, `escalation_days`, and `escalation_workflow_env` for bounded Teams review reminders and overdue escalations.
+2. **Persistence**:
+   - Single-replica pilot: `CANOPY_DB_PROVIDER=sqlite` with `CANOPY_DB=/data/canopy.sqlite` on persistent storage.
+   - Multi-replica / production: `CANOPY_DB_PROVIDER=postgres` with `CANOPY_DB_CONNECTION_STRING` (and `CANOPY_DB_USE_MANAGED_IDENTITY=true` for passwordless Entra auth against Azure Database for PostgreSQL).
+3. **Observability**:
+   - Set `APPLICATIONINSIGHTS_CONNECTION_STRING` for Azure Monitor export and/or `OTEL_EXPORTER_OTLP_ENDPOINT` for OTLP telemetry.
+   - Monitor `/api/health` (`200 ok` / `503 degraded`) and run `GET /api/ops/preflight` (or click **Preflight check** in the React UI) before onboarding teams.
+4. **Scheduled operation**:
+   - Enable the built-in `ScheduledGovernanceSync` `TimerTrigger` by setting `AzureWebJobsStorage`, `CANOPY_SYNC_CRON` (default `0 0 * * * *`), and `AzureWebJobs.ScheduledGovernanceSync.Disabled=false`.
+   - Operators can also trigger on-demand runs via `POST /api/ops/scan` and `POST /api/ops/notify`.
 
-Create a Teams Workflow using **When a Teams webhook request is received** with a subsequent action to post the Adaptive Card into the intended team's channel. Store each workflow URL in Key Vault and bind it to the environment variable named in each team's `workflow_env`. Never put webhook URLs in source control.
+## Controlled roll-out checklist
 
-Trigger discovery and notifications in sequence via authenticated operator requests to:
-
-- `POST /api/ops/scan`
-- `POST /api/ops/notify`
-
-(Automated `TimerTrigger` scheduling with Azure Storage / Azurite is tracked in the GitHub backlog.)
-
-## Controlled roll-out
-
-- With a fresh browser session, open a workload URL (`/w/<id>`). Confirm Entra sign-in is required. An unlisted user must receive `403`. Confirm reviewers see only workloads routed to their team and cannot access `/api/audit` or `/api/workloads/<id>/preview`.
-- Discover two pilot workloads. Check names and resource IDs against Azure. Route one to the correct team, confirm it from the Teams card link, and exclude a shared component.
-- Preview a workload with an unrelated existing tag. Apply, inspect ARM, rerun discovery, and check audit history. Confirm the unrelated tag and excluded resource stayed intact.
-- Change a governed tag between preview and apply. Check the per-resource `drift: preview again` result. Verify that a resource outside write scope records failure without reverting successful writes and that retrying the plan retains already-applied changes.
+- Open `/w/<id>` in a fresh browser session; verify Entra sign-in (`/.auth/login/aad`) is required, unlisted users see the Access not granted screen (`403`), and signed-in users see their name/UPN, team badges, and `/.auth/logout`.
+- Run **Preflight check** and verify `config`, `database`, `teams_workflows`, `subscriptions`, and `entra_groups` report healthy without exposing any secret values.
+- Confirm a pilot workload, inspect enriched posture signals (`Public network access`, `Private endpoints`, `Network ACLs`, `Defender findings`), exclude a shared resource, preview and apply tags, and verify audit history and unrelated tags remain intact.
+- Trigger a governed tag change between preview and apply to confirm `drift: preview again` detection and retryable partial-failure handling.

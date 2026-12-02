@@ -4,28 +4,19 @@ An on-call engineer can search by Azure resource and find a recently confirmed t
 
 **Pilot measures.** Time a resource-to-owner lookup against a one-minute target. Count successfully delivered requests per workload revision and review cycle. Report unknown owners, conflicting evidence and overdue reviews separately.
 
-**Architecture.** Containerized two-tier application:
-- **React + TypeScript SPA** served by Nginx (`frontend/`), providing workload search, queue filtering, scoped team reviews, tag change previews/applies, and audit history.
-- **C# (.NET 10) Azure Functions isolated worker** (`backend/Canopy.Functions/` + `backend/Canopy.Core/`), providing the authenticated REST API, Resource Graph discovery, ARM merge-only tag writer, Teams Adaptive Card workflow delivery, and SQLite ledger persistence.
-- **Docker Compose** (`docker-compose.yml`) orchestrating both containers with a persistent SQLite volume and demo auto-seeding for immediate local testing.
+**Architecture.** Containerized two-tier application with Bicep IaC:
+- **React + TypeScript SPA** served by unprivileged Nginx (`frontend/`), providing debounced search, subscription/team/queue faceted filtering, CSV/JSON governance exports, Portal deep links, copyable resource IDs, Easy Auth sign-in/sign-out UX, operator preflight diagnostics, scoped team reviews, tag change previews/applies, and audit history.
+- **C# (.NET 10) Azure Functions isolated worker** (`backend/Canopy.Functions/` + `backend/Canopy.Core/`), providing the authenticated REST API, `TimerTrigger` scheduled sync, Resource Graph + Defender for Cloud posture discovery, ARM merge-only tag writer, Teams Adaptive Card delivery with reminders and escalations, Entra security group resolution, OpenTelemetry / Application Insights observability, and SQLite / PostgreSQL persistence.
+- **Infrastructure & CI/CD** (`infra/`, `.github/workflows/`, `docker-compose.yml`), providing modular Azure Container Apps Bicep templates, hardened container images with Trivy scanning, and automated release image publishing with build provenance.
 
-## Completed pilot scope (v0.1 — Issues #1–#10)
+## Delivered capabilities
 
-The foundational governance capabilities delivered in the initial pilot have been ported with full parity to the containerized React + C# Azure Functions stack:
+- **v0.1 Pilot foundation (#1–#10)**: Core discovery, ownership confirmation, tag preview/apply, Teams cards, and audit history — ported with full parity to React + C# Azure Functions.
+- **Epic #12 (#16, #17, #18)**: Modular Azure Container Apps Bicep IaC, GHCR release CI/CD with provenance attestations, unprivileged hardened containers, and Trivy vulnerability scanning.
+- **Epic #13 (#19, #20, #21)**: React Entra Easy Auth sign-in/sign-out & 401/403 UX, Microsoft Graph security group membership sync with TTL caching & fail-closed fallback, and `/api/ops/preflight` tenant diagnostics.
+- **Epic #14 (#22, #23, #24)**: `ILedgerRepository` with SQLite + PostgreSQL (including Entra Managed Identity) providers, `TimerTrigger` scheduled sync with Azurite compose profile, OpenTelemetry tracing/metrics + Application Insights, and live DB `/api/health` readiness probes.
+- **Epic #15 (#25, #26, #27)**: Faceted React register filters, Portal links, CSV/JSON exports, enriched security posture (Private Endpoints, Network ACLs, Defender for Cloud recommendations with provenance and signature invalidation), and bounded Teams review reminders & overdue escalations.
 
-- Paginated Azure Resource Graph discovery with truncation protection and subscription-scoped grouping
-- Searchable workload register with queue views (`No confirmed owner`, `Conflicting answers`, `Review overdue`, `Confirmed`)
-- Entra `X-MS-CLIENT-PRINCIPAL` authentication, explicit operator/team authorization, and CSRF protection
-- Scoped team confirmations, resource exclusions, and team redirects bound to inventory revisions
-- Deduplicated Teams Workflow Adaptive Card delivery with retry and secret-safe auditing
-- 15-minute expiring tag previews, live drift detection, merge-only ARM writes, and retryable partial failures
-- Persistent attributable audit history
+## Remaining tenant validation
 
-## Next-phase buildout backlog
-
-Remaining production-readiness epics and stories are tracked in [GitHub Issues](https://github.com/jusso-dev/canopy-ledger/issues), covering:
-
-1. **Production Azure hosting, containers and CI/CD** (Bicep IaC for Container Apps / Functions, CI/CD container publishing, image hardening)
-2. **Entra ID authentication and team directory integration** (SPA Easy Auth / MSAL sign-in UX, Entra security group sync, tenant config preflight checks)
-3. **Scalable persistence and scheduled governance operations** (Azure SQL / PostgreSQL provider, TimerTrigger + Azurite scheduling, OpenTelemetry & Application Insights)
-4. **Deeper governance, Teams interactivity and security posture** (Enhanced React filtering & UX, Defender for Cloud / private endpoint signals, overdue escalation reminders)
+- **[#11 Validate the pilot in an authorised Azure tenant and Teams channel](https://github.com/jusso-dev/canopy-ledger/issues/11)**: Live customer-tenant acceptance checklist.

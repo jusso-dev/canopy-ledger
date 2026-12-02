@@ -454,4 +454,34 @@ describe("Canopy Ledger React UI", () => {
       expect(listSpy).toHaveBeenCalledWith("dns", "");
     });
   });
+
+  it("lets operators run preflight diagnostics from the workload register", async () => {
+    vi.spyOn(api, "listWorkloads").mockResolvedValue(mockWorkloads);
+    vi.spyOn(api, "getPreflight").mockResolvedValue({
+      status: "ok",
+      mode: "demo",
+      checkedAt: "2026-12-02T07:00:00+00:00",
+      checks: [
+        { name: "config", status: "ok", message: "Configuration is valid." },
+        { name: "database", status: "ok", message: "Connected to sqlite ledger." },
+      ],
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <AppRoutes session={mockDemoOperatorSession} onSwitchActor={vi.fn()} />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Preflight check" })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Preflight check" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Preflight diagnostics" })).toBeInTheDocument();
+      expect(screen.getByText("Connected to sqlite ledger.")).toBeInTheDocument();
+    });
+  });
 });

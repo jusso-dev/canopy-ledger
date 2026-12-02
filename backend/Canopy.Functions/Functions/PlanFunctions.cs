@@ -45,7 +45,7 @@ public sealed class PlanFunctions
             try
             {
                 _ = _ledger.GetScopedWorkload(wid, actor.IsOperator, actor.Teams);
-                var plan = await _ledger.CreatePlanAsync(_cloud, wid, actor.Actor, ct);
+                var plan = await _ledger.CreatePlanAsync(_cloud, wid, actor.Actor, ct, actor.IsOperator);
                 activity?.SetTag("canopy.preview.entries", plan.Entries.Count);
                 activity?.SetStatus(ActivityStatusCode.Ok);
                 return new OkObjectResult(plan);
@@ -72,7 +72,7 @@ public sealed class PlanFunctions
             using var activity = CanopyTelemetry.StartActivity("canopy.apply", trigger: "http", mode: _cfg.Mode);
             try
             {
-                var result = await _ledger.ApplyPlanAsync(_cloud, pid, actor.Actor, ct);
+                var result = await _ledger.ApplyPlanAsync(_cloud, pid, actor.Actor, ct, actor.IsOperator);
                 CanopyTelemetry.RecordApplyOutcomes(result.Results);
                 activity?.SetTag("canopy.apply.count", result.Results.Count);
                 activity?.SetStatus(ActivityStatusCode.Ok);

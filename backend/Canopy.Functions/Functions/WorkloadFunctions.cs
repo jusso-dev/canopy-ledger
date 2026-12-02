@@ -56,7 +56,9 @@ public sealed class WorkloadFunctions
                 team,
                 body.Classification,
                 body.Criticality,
-                body.Exclude);
+                body.Exclude,
+                actor.Teams,
+                actor.IsOperator);
 
             return new OkObjectResult(updated);
         });

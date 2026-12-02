@@ -142,3 +142,17 @@ export interface NotifyResponse {
   results: Array<{ workloadId: string; state: string }>;
   notifiedAt: string;
 }
+
+export interface PreflightCheck {
+  name: string;
+  status: "ok" | "warning" | "error";
+  message: string;
+  details?: unknown;
+}
+
+export interface PreflightReport {
+  status: "ok" | "warning" | "error";
+  mode: string;
+  checkedAt: string;
+  checks: PreflightCheck[];
+}

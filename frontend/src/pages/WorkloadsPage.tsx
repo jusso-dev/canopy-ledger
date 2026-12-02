@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api, ApiError, notifyUnauthorized } from "../api/client";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { StatusBadge } from "../components/StatusBadge";
-import type { SessionInfo, WorkloadsListResponse } from "../types/canopy";
+import type { PreflightReport, SessionInfo, WorkloadsListResponse } from "../types/canopy";
 import {
   downloadTextFile,
   workloadsToCsv,
@@ -36,7 +36,8 @@ export function WorkloadsPage({ session }: WorkloadsPageProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [busyOp, setBusyOp] = useState<"scan" | "notify" | null>(null);
+  const [busyOp, setBusyOp] = useState<"scan" | "notify" | "preflight" | null>(null);
+  const [preflight, setPreflight] = useState<PreflightReport | null>(null);
 
   useEffect(() => {
     setInputQuery(activeQuery);
@@ -152,6 +153,22 @@ export function WorkloadsPage({ session }: WorkloadsPageProps) {
     }
   }
 
+  async function handleRunPreflight() {
+    setBusyOp("preflight");
+    setError(null);
+    try {
+      const report = await api.getPreflight();
+      setPreflight(report);
+    } catch (err) {
+      if (err instanceof ApiError && err.isUnauthorized) {
+        notifyUnauthorized();
+      }
+      setError(err instanceof ApiError ? err.message : "Preflight diagnostics failed");
+    } finally {
+      setBusyOp(null);
+    }
+  }
+
   const subscriptions = useMemo(() => {
     const subs = new Set<string>();
     for (const item of data?.items ?? []) {
@@ -226,6 +243,14 @@ export function WorkloadsPage({ session }: WorkloadsPageProps) {
             >
               {busyOp === "notify" ? "Notifying..." : "Send review cards"}
             </button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={busyOp !== null}
+              onClick={handleRunPreflight}
+            >
+              {busyOp === "preflight" ? "Checking..." : "Preflight check"}
+            </button>
           </div>
         )}
       </div>
@@ -238,6 +263,45 @@ export function WorkloadsPage({ session }: WorkloadsPageProps) {
             Dismiss
           </button>
         </div>
+      )}
+
+      {preflight && (
+        <section aria-label="Preflight diagnostics">
+          <div className="page-header" style={{ marginBottom: "0.75rem" }}>
+            <div>
+              <h2>Preflight diagnostics</h2>
+              <p className="meta-note">
+                Overall status: <strong>{preflight.status}</strong> · Mode: {preflight.mode} · Checked (UTC):{" "}
+                {preflight.checkedAt}
+              </p>
+            </div>
+            <button type="button" className="secondary" onClick={() => setPreflight(null)}>
+              Close
+            </button>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Check</th>
+                  <th>Status</th>
+                  <th>Summary</th>
+                </tr>
+              </thead>
+              <tbody>
+                {preflight.checks.map((check) => (
+                  <tr key={check.name}>
+                    <td>{check.name}</td>
+                    <td>
+                      <StatusBadge status={check.status} />
+                    </td>
+                    <td>{check.message}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
 
       <div className="filter-toolbar">

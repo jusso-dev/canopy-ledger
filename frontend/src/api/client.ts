@@ -3,6 +3,7 @@ import type {
   AuditResponse,
   NotifyResponse,
   PlanPreviewResponse,
+  PreflightReport,
   ReviewPayload,
   ScanResponse,
   SessionInfo,
@@ -152,5 +153,9 @@ export const api = {
       method: "POST",
       body: JSON.stringify({}),
     });
+  },
+
+  async getPreflight(): Promise<PreflightReport> {
+    return request<PreflightReport>("/api/ops/preflight");
   },
 };

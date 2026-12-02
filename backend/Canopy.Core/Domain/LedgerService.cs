@@ -246,7 +246,9 @@ public sealed class LedgerService
         string? team,
         string? classification = null,
         string? criticality = null,
-        IEnumerable<string>? exclusions = null)
+        IEnumerable<string>? exclusions = null,
+        IReadOnlySet<string>? actorTeams = null,
+        bool? isOperator = null)
     {
         return _repository.RunInTransaction(tx =>
         {
@@ -254,9 +256,11 @@ public sealed class LedgerService
             var assignedMembers = w.Assigned is not null && _cfg.Teams.TryGetValue(w.Assigned, out var assignedTeam)
                 ? assignedTeam.Members
                 : [];
-            var ops = _cfg.Operators.Contains(actor, StringComparer.Ordinal);
+            var ops = isOperator ?? _cfg.Operators.Contains(actor, StringComparer.Ordinal);
+            var isAssignedMember = (w.Assigned is not null && actorTeams is not null && actorTeams.Contains(w.Assigned))
+                || assignedMembers.Contains(actor, StringComparer.Ordinal);
 
-            if (!assignedMembers.Contains(actor, StringComparer.Ordinal) && !ops)
+            if (!isAssignedMember && !ops)
             {
                 throw new ForbiddenException("Review belongs to another team");
             }
@@ -289,8 +293,10 @@ public sealed class LedgerService
             }
             else if (action == "confirm")
             {
+                var isConfirmTeamMember = (actorTeams is not null && actorTeams.Contains(team))
+                    || _cfg.Teams[team].Members.Contains(actor, StringComparer.Ordinal);
                 if (!string.Equals(team, w.Assigned, StringComparison.Ordinal)
-                    || !_cfg.Teams[team].Members.Contains(actor, StringComparer.Ordinal))
+                    || !isConfirmTeamMember)
                 {
                     throw new ForbiddenException("A member of the assigned team must confirm");
                 }
@@ -344,9 +350,10 @@ public sealed class LedgerService
         ICloudAdapter cloud,
         string wid,
         string actor,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool? isOperator = null)
     {
-        if (!_cfg.Operators.Contains(actor, StringComparer.Ordinal))
+        if (!(isOperator ?? _cfg.Operators.Contains(actor, StringComparer.Ordinal)))
         {
             throw new ForbiddenException("Operations access required");
         }
@@ -432,9 +439,10 @@ public sealed class LedgerService
         ICloudAdapter cloud,
         string pid,
         string actor,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool? isOperator = null)
     {
-        if (!_cfg.Operators.Contains(actor, StringComparer.Ordinal))
+        if (!(isOperator ?? _cfg.Operators.Contains(actor, StringComparer.Ordinal)))
         {
             throw new ForbiddenException("Operations access required");
         }

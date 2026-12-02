@@ -551,6 +551,43 @@ public sealed class EntraGroupsAndPreflightTests : IDisposable
             Criticality = new Dictionary<string, string> { ["low"] = "Low" }
         };
 
+    [Fact]
+    public async Task Group_Only_Reviewer_And_Operator_Can_Confirm_Preview_And_Apply()
+    {
+        var dbPath = Path.Combine(_tempDir, "group-mutations.sqlite");
+        var cfg = SettingsLoader.Load("demo", null, dbPath);
+        using var repo = new SqliteLedgerRepository(dbPath);
+        repo.Initialise(cfg);
+        var cloud = new DemoCloudAdapter(repo, cfg);
+        var ledger = new LedgerService(repo, cfg);
+        await ledger.ScanAsync(cloud);
+
+        var list = ledger.ListWorkloads(true, new HashSet<string>());
+        var payroll = list.Items.Single(w => w.Name == "Payroll");
+
+        // Group-only reviewer (not in team.Members) confirms using resolved actorTeams
+        var confirmed = ledger.Decide(
+            payroll.Id,
+            "group-only-reviewer-oid",
+            payroll.Revision,
+            "confirm",
+            "finance",
+            "confidential",
+            "high",
+            actorTeams: new HashSet<string>(StringComparer.Ordinal) { "finance" },
+            isOperator: false);
+        Assert.Equal("Confirmed", confirmed.Status);
+        Assert.Equal("group-only-reviewer-oid", confirmed.Reviewer);
+
+        // Group-only operator (not in cfg.Operators) previews and applies using resolved isOperator
+        var plan = await ledger.CreatePlanAsync(cloud, payroll.Id, "group-only-ops-oid", isOperator: true);
+        Assert.Single(plan.Entries);
+
+        var applied = await ledger.ApplyPlanAsync(cloud, plan.PlanId, "group-only-ops-oid", isOperator: true);
+        Assert.Single(applied.Results);
+        Assert.Equal("applied", applied.Results[0].State);
+    }
+
     private static string CreateSessionKey() => new('a', 64);
 
     private static string MakePrincipal(

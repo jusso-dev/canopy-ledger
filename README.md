@@ -1,13 +1,14 @@
 # Canopy Ledger
 
-Find the team responsible for an Azure workload, see what an outage would mean, and turn confirmed answers into resource tags. Teams review a workload once. Operations sees the evidence and decides which tag changes to apply.
+Find the team responsible for an Azure workload, see what an outage would mean, inspect observed security posture, and turn confirmed answers into resource tags. Teams review a workload once. Operations sees the evidence and decides which tag changes to apply.
 
 ## Architecture
 
-Canopy Ledger runs as a containerized two-tier application:
+Canopy Ledger runs as a containerized two-tier platform with Bicep IaC for Azure Container Apps:
 
-- **Frontend (`frontend/`)**: React + TypeScript + Vite SPA served by Nginx, reverse-proxying `/api/*` to the backend container.
-- **Backend (`backend/Canopy.Functions/` & `backend/Canopy.Core/`)**: C# (.NET 10) Azure Functions isolated worker container exposing the governance REST API, inventory scan, Teams notification delivery, and SQLite ledger persistence.
+- **Frontend (`frontend/`)**: React 19 + TypeScript + Vite SPA served by non-root `nginxinc/nginx-unprivileged` on port `8080`, reverse-proxying `/api/*` to the backend container with gzip, CSP, and Entra Easy Auth sign-in/sign-out UX.
+- **Backend (`backend/Canopy.Functions/` & `backend/Canopy.Core/`)**: C# (.NET 10) Azure Functions isolated worker container exposing the governance REST API, `TimerTrigger` scheduled sync, Resource Graph + Defender for Cloud posture discovery, Teams Adaptive Card delivery with reminders and escalations, Entra security group sync, preflight diagnostics, OpenTelemetry / Application Insights telemetry, and pluggable SQLite (`CANOPY_DB_PROVIDER=sqlite`) or PostgreSQL (`CANOPY_DB_PROVIDER=postgres`) persistence.
+- **Infrastructure (`infra/`)**: Modular Bicep templates provisioning Azure Container Registry, Key Vault, Log Analytics, Container Apps Environment, Managed Identity, internal-only Functions backend, and external HTTPS Entra-authenticated React frontend.
 
 ## Run locally with Docker Compose
 
@@ -19,11 +20,22 @@ docker compose up --build
 
 Open **http://localhost:8080** (the C# Azure Functions host is also reachable directly at **http://localhost:7071/api/health**).
 
-1. Search for **payroll-web**. Payroll has two resources tagged for Finance Systems and one (`shared-sql`) with no owner tag. Reporting has conflicting evidence. Archive has no owner suggestion.
-2. Open **Payroll** and inspect the owner tag counts and observed public network access for each resource.
-3. Switch the demo role in the footer to **Finance Systems reviewer**. Open **Payroll**, choose the data classification and outage impact, then click **Confirm workload**. Optionally exclude shared resources; leave `shared-sql` included to see a tag change in this example.
-4. Switch back to **Operations**, open **Payroll**, and click **Preview tag changes**. Inspect the before and after values, click **Apply**, and then open **Audit history**.
-5. Click **Run scan** and **Send review cards** from the workload register. An unchanged, confirmed workload stays confirmed, and demo notifications record simulated delivery locally.
+To enable the local `TimerTrigger` schedule with an Azurite storage sidecar:
+
+```sh
+CANOPY_DISABLE_TIMER=false \
+AZURE_WEBJOBS_STORAGE="DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;QueueEndpoint=http://azurite:10001/devstoreaccount1;TableEndpoint=http://azurite:10002/devstoreaccount1;" \
+docker compose --profile timer up --build
+```
+
+### Demo walkthrough
+
+1. Search for **payroll-web** or filter by **Subscription**, **Support team**, or **Review queue**. Payroll has two resources tagged for Finance Systems and one (`shared-sql`) with no owner tag. Reporting has conflicting evidence. Archive has no owner suggestion.
+2. Click **Preflight check** (Operations) to inspect configuration, database, Teams workflow, subscription, and Entra group readiness. Use **Export CSV** / **Export JSON** to export filtered register views.
+3. Open **Payroll** to inspect owner tag counts, enriched security posture (`Public network access`, `Private endpoints`, `Network ACLs`, `Defender findings`, and provenance), one-click **Copy ID**, and **Azure Portal** deep links.
+4. Switch the demo role in the footer to **Finance Systems reviewer**. Open **Payroll**, choose data classification and outage impact, then click **Confirm workload**. Optionally exclude shared resources.
+5. Switch back to **Operations**, open **Payroll**, click **Preview tag changes**, inspect before/after diffs, click **Apply**, and view **Audit history**.
+6. Click **Run scan** and **Send review cards**. Unchanged confirmed workloads stay confirmed, and demo notifications record simulated delivery locally.
 
 To tear down containers and reset the local demo database:
 
@@ -33,33 +45,40 @@ docker compose down -v
 
 ## How governance works
 
-- **Discovery.** Resource Graph queries the configured subscriptions with `$skipToken` paging and truncation checks. The `workload` tag groups resources within a subscription; the resource group supplies the fallback name. Tag counts explain suggestions. A unique, recognised owner becomes the proposed team. Ops routes ambiguous or unassigned workloads.
-- **Team review.** Each team receives a Teams Workflow Adaptive Card linking to its authenticated review. A team member can confirm, correct, exclude resources, or redirect the request. Unknown classifications remain visible.
-- **Security and importance.** Reviewers describe data classification and outage impact through the organisation's taxonomy. A separate read-only column shows Azure's reported `publicNetworkAccess` property, including `Unknown`. It reports configuration only; firewall rules, private endpoints, and actual internet reachability require separate evidence.
-- **Writing tags.** An operator previews live ARM tag values. Apply rechecks the confirmation, revision, and live resource tags before issuing a merge-only ARM PATCH. Excluded resources and `unknown` fields receive no writes. Unrelated tags are retained. Previews expire after 15 minutes.
-- **Freshness.** Membership, governed evidence, or observed public network access changes invalidate confirmation on the next scan. Time-based expiry sends a workload to the overdue queue. Delivery deduplication suppresses repeat cards for the same review cycle after Teams accepts delivery.
+- **Discovery & posture.** Resource Graph queries configured subscriptions with `$skipToken` paging, truncation protection, and optional read-only Defender for Cloud assessment enrichment. Observed posture (`publicNetworkAccess`, `privateEndpointCount`, `networkAclDefaultAction`, `defenderRecommendations`) is shown with explicit provenance and `Unknown` states; material changes invalidate prior confirmations.
+- **Identity & authorisation.** Hosted deployments authenticate through Entra Easy Auth (`X-MS-CLIENT-PRINCIPAL`) and authorise via explicit OIDs and/or Microsoft Entra security groups (`entra_group_id` / `operator_group_id`) resolved via Microsoft Graph with TTL caching and fail-closed outage handling.
+- **Team review & Teams workflows.** Teams receive deduplicated Adaptive Cards linking directly to their scoped workload review, with optional bounded reminders (`reminder_days`) and overdue escalations (`escalation_days` + `escalation_workflow_env`).
+- **Controlled tag writes.** Operators preview live ARM tags before merge-only PATCH writes. Excluded resources and `unknown` fields are never written, unrelated tags are preserved, previews expire after 15 minutes, drift is caught per resource, and partial failures are safely retryable.
 
 ## Local development & tests
 
 ### C# backend (.NET 10)
 
 ```sh
-dotnet test CanopyLedger.sln
+dotnet build CanopyLedger.sln --configuration Release -warnaserror
+dotnet test CanopyLedger.sln --configuration Release
 ```
 
 ### React frontend (Node 22+)
 
 ```sh
 cd frontend
-npm install
+npm ci
 npm test
 npm run build
 ```
 
-## Run in your tenant
+### Bicep validation
 
-Follow the [Azure deployment guide](docs/azure-pilot.md) and edit the [tenant configuration](examples/tenant.json).
+```sh
+az bicep build --file infra/main.bicep --stdout >/dev/null
+az bicep build-params --file infra/main.bicepparam --stdout >/dev/null
+```
 
-[Scope and acceptance criteria](docs/scope.md) · [Open backlog issues](https://github.com/jusso-dev/canopy-ledger/issues)
+## Deploy to Azure
+
+See [infra/README.md](infra/README.md), [docs/azure-pilot.md](docs/azure-pilot.md), and [examples/tenant.json](examples/tenant.json).
+
+[Architecture & scope](docs/scope.md) · [Tenant acceptance checklist (#11)](https://github.com/jusso-dev/canopy-ledger/issues/11)
 
 Apache-2.0.
