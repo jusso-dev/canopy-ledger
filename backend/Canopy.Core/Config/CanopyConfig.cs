@@ -54,6 +54,15 @@ public sealed class CanopyConfig
     [JsonPropertyName("review_days")]
     public int ReviewDays { get; set; } = 90;
 
+    [JsonPropertyName("reminder_days")]
+    public int? ReminderDays { get; set; }
+
+    [JsonPropertyName("escalation_days")]
+    public int? EscalationDays { get; set; }
+
+    [JsonPropertyName("escalation_workflow_env")]
+    public string? EscalationWorkflowEnv { get; set; }
+
     [JsonPropertyName("tag_keys")]
     public TagKeysConfig TagKeys { get; set; } = new();
 
@@ -234,6 +243,21 @@ public static partial class SettingsLoader
             || cfg.ReviewDays > 730)
         {
             throw new ArgumentException("Invalid review interval or reserved taxonomy value");
+        }
+
+        if (cfg.ReminderDays.HasValue && (cfg.ReminderDays.Value < 1 || cfg.ReminderDays.Value > cfg.ReviewDays))
+        {
+            throw new ArgumentException("reminder_days must be between 1 and review_days");
+        }
+
+        if (cfg.EscalationDays.HasValue && (cfg.EscalationDays.Value < 1 || cfg.EscalationDays.Value > 365))
+        {
+            throw new ArgumentException("escalation_days must be between 1 and 365");
+        }
+
+        if (cfg.EscalationWorkflowEnv is not null && !TaxonomyKeyRegex().IsMatch(cfg.EscalationWorkflowEnv))
+        {
+            throw new ArgumentException("Invalid escalation_workflow_env");
         }
 
         if (cfg.Mode == "azure")

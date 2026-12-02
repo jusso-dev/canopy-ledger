@@ -36,6 +36,14 @@ export interface SessionInfo {
   demoActors: DemoActorOption[];
 }
 
+export interface PostureDetails {
+  publicNetworkAccess: string;
+  privateEndpointCount: number | null;
+  networkAclDefaultAction: string;
+  defenderRecommendations: number | null;
+  provenance: string[];
+}
+
 export interface ResourceRecord {
   id: string;
   workload: string;
@@ -43,6 +51,7 @@ export interface ResourceRecord {
   kind: string;
   tags: Record<string, string>;
   posture: string;
+  postureDetails?: PostureDetails | null;
 }
 
 export interface WorkloadView {

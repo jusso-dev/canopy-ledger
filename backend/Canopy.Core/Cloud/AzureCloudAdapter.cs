@@ -43,19 +43,37 @@ public sealed class AzureCloudAdapter : ICloudAdapter
     public const string ResourceGraphApiVersion = "2022-10-01";
     public const string ResourceGraphQuery =
         "Resources | project id, name, type, resourceGroup, subscriptionId, tags, " +
-        "publicNetworkAccess=tostring(properties.publicNetworkAccess) | order by id asc";
+        "publicNetworkAccess=tostring(properties.publicNetworkAccess), " +
+        "privateEndpointCount=array_length(properties.privateEndpointConnections), " +
+        "networkAclDefaultAction=tostring(properties.networkAcls.defaultAction) | order by id asc";
+
+    public const string DefenderAssessmentsQuery =
+        "SecurityResources | where type =~ 'microsoft.security/assessments' " +
+        "| where properties.status.code == 'Unhealthy' " +
+        "| extend resourceId=tolower(coalesce(tostring(properties.resourceDetails.Id), tostring(properties.resourceDetails.id), tostring(properties.resourceDetails.ResourceId))) " +
+        "| where isnotempty(resourceId) " +
+        "| summarize recommendationCount=count() by resourceId " +
+        "| order by resourceId asc";
 
     private readonly IReadOnlyList<string> _subscriptions;
     private readonly IArmTokenProvider _tokenProvider;
     private readonly HttpClient _http;
     private readonly string _armBaseUrl;
+    private readonly bool _enableDefenderEnrichment;
 
-    public AzureCloudAdapter(CanopyConfig cfg, HttpClient? httpClient = null, IArmTokenProvider? tokenProvider = null, string? armBaseUrl = null)
+    public AzureCloudAdapter(
+        CanopyConfig cfg,
+        HttpClient? httpClient = null,
+        IArmTokenProvider? tokenProvider = null,
+        string? armBaseUrl = null,
+        bool? enableDefenderEnrichment = null)
     {
         _subscriptions = cfg.Subscriptions;
         _armBaseUrl = (armBaseUrl ?? DefaultArmBaseUrl).TrimEnd('/');
         _tokenProvider = tokenProvider ?? new ManagedIdentityTokenProvider(cfg.ManagedIdentityClientId, _armBaseUrl);
         _http = httpClient ?? CreateDefaultHttpClient();
+        _enableDefenderEnrichment = enableDefenderEnrichment
+            ?? string.Equals(cfg.Mode, "azure", StringComparison.OrdinalIgnoreCase);
     }
 
     public static HttpClient CreateDefaultHttpClient()
@@ -72,12 +90,14 @@ public sealed class AzureCloudAdapter : ICloudAdapter
 
     public async IAsyncEnumerable<CloudResource> InventoryAsync([EnumeratorCancellation] CancellationToken ct = default)
     {
+        var resources = new List<CloudResource>();
         var options = new Dictionary<string, object>
         {
             ["resultFormat"] = "objectArray",
             ["$top"] = 1000
         };
         var seenTokens = new HashSet<string>(StringComparer.Ordinal);
+        var url = $"{_armBaseUrl}/providers/Microsoft.ResourceGraph/resources?api-version={ResourceGraphApiVersion}";
 
         while (true)
         {
@@ -88,7 +108,6 @@ public sealed class AzureCloudAdapter : ICloudAdapter
                 ["options"] = options
             };
 
-            var url = $"{_armBaseUrl}/providers/Microsoft.ResourceGraph/resources?api-version={ResourceGraphApiVersion}";
             using var doc = await CallAsync(HttpMethod.Post, url, payload, ct);
 
             if (!doc.RootElement.TryGetProperty("data", out var dataElem) || dataElem.ValueKind != JsonValueKind.Array)
@@ -101,7 +120,15 @@ public sealed class AzureCloudAdapter : ICloudAdapter
                 var resource = item.Deserialize<CloudResource>();
                 if (resource is not null)
                 {
-                    yield return resource;
+                    resource.PostureProvenance = [PostureDetails.SourceResourceGraph];
+                    if (_enableDefenderEnrichment)
+                    {
+                        resources.Add(resource);
+                    }
+                    else
+                    {
+                        yield return resource;
+                    }
                 }
             }
 
@@ -135,6 +162,132 @@ public sealed class AzureCloudAdapter : ICloudAdapter
             {
                 ["$skipToken"] = skipToken
             };
+        }
+
+        if (!_enableDefenderEnrichment)
+        {
+            yield break;
+        }
+
+        Dictionary<string, int>? defenderCounts = null;
+        if (resources.Count > 0)
+        {
+            defenderCounts = await TryFetchDefenderRecommendationsAsync(url, ct);
+        }
+
+        foreach (var resource in resources)
+        {
+            if (defenderCounts is { Count: > 0 })
+            {
+                var key = (resource.Id ?? string.Empty).ToLowerInvariant();
+                resource.DefenderRecommendations = defenderCounts.TryGetValue(key, out var count) ? count : 0;
+                resource.PostureProvenance = [PostureDetails.SourceResourceGraph, PostureDetails.SourceDefenderForCloud];
+            }
+            else
+            {
+                resource.DefenderRecommendations = null;
+                resource.PostureProvenance = [PostureDetails.SourceResourceGraph];
+            }
+
+            yield return resource;
+        }
+    }
+
+    private async Task<Dictionary<string, int>?> TryFetchDefenderRecommendationsAsync(string url, CancellationToken ct)
+    {
+        try
+        {
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var options = new Dictionary<string, object>
+            {
+                ["resultFormat"] = "objectArray",
+                ["$top"] = 1000
+            };
+            var seenTokens = new HashSet<string>(StringComparer.Ordinal);
+
+            while (true)
+            {
+                var payload = new Dictionary<string, object>
+                {
+                    ["subscriptions"] = _subscriptions,
+                    ["query"] = DefenderAssessmentsQuery,
+                    ["options"] = options
+                };
+
+                using var doc = await CallAsync(HttpMethod.Post, url, payload, ct);
+                if (!doc.RootElement.TryGetProperty("data", out var dataElem) || dataElem.ValueKind != JsonValueKind.Array)
+                {
+                    return null;
+                }
+
+                foreach (var item in dataElem.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object)
+                    {
+                        continue;
+                    }
+
+                    string? resourceId = null;
+                    if (item.TryGetProperty("resourceId", out var ridElem) && ridElem.ValueKind == JsonValueKind.String)
+                    {
+                        resourceId = ridElem.GetString();
+                    }
+                    else if (item.TryGetProperty("id", out var idElem) && idElem.ValueKind == JsonValueKind.String)
+                    {
+                        resourceId = idElem.GetString();
+                    }
+
+                    if (string.IsNullOrWhiteSpace(resourceId))
+                    {
+                        continue;
+                    }
+
+                    var count = 0;
+                    if (item.TryGetProperty("recommendationCount", out var countElem) && countElem.TryGetInt32(out var parsed))
+                    {
+                        count = parsed;
+                    }
+                    else if (item.TryGetProperty("count_", out var fallbackCount) && fallbackCount.TryGetInt32(out var parsedFallback))
+                    {
+                        count = parsedFallback;
+                    }
+
+                    if (count >= 0)
+                    {
+                        var normalizedId = resourceId.Trim().ToLowerInvariant();
+                        counts[normalizedId] = counts.TryGetValue(normalizedId, out var existing)
+                            ? existing + count
+                            : count;
+                    }
+                }
+
+                string? skipToken = null;
+                if (doc.RootElement.TryGetProperty("$skipToken", out var tokenElem) && tokenElem.ValueKind == JsonValueKind.String)
+                {
+                    skipToken = tokenElem.GetString();
+                }
+
+                if (string.IsNullOrEmpty(skipToken))
+                {
+                    break;
+                }
+
+                if (!seenTokens.Add(skipToken))
+                {
+                    return null;
+                }
+
+                options = new Dictionary<string, object>(options)
+                {
+                    ["$skipToken"] = skipToken
+                };
+            }
+
+            return counts.Count > 0 ? counts : null;
+        }
+        catch (Exception ex) when (ex is UpstreamAzureException or JsonException or InvalidOperationException)
+        {
+            return null;
         }
     }
 
