@@ -3,6 +3,7 @@ using Canopy.Core.Cloud;
 using Canopy.Core.Config;
 using Canopy.Core.Data;
 using Canopy.Core.Domain;
+using Canopy.Functions;
 using Canopy.Functions.Helpers;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Builder;
@@ -11,6 +12,7 @@ using Microsoft.Extensions.Hosting;
 
 var builder = FunctionsApplication.CreateBuilder(args);
 builder.ConfigureFunctionsWebApplication();
+builder.Services.AddCanopyOpenTelemetry();
 
 var cfg = SettingsLoader.Load();
 var repository = LedgerRepositoryFactory.Create(cfg);
@@ -44,6 +46,7 @@ if (repository is SqliteLedgerRepository sqliteRepo)
 builder.Services.AddSingleton(cloudAdapter);
 builder.Services.AddSingleton(ledgerService);
 builder.Services.AddSingleton(notificationService);
+builder.Services.AddSingleton<ScheduledSyncRunner>();
 builder.Services.AddSingleton(identityService);
 builder.Services.AddSingleton<FunctionHttpHelper>();
 

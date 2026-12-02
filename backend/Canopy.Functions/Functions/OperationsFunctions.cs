@@ -1,6 +1,9 @@
+using System.Diagnostics;
 using Canopy.Core.Cloud;
+using Canopy.Core.Config;
 using Canopy.Core.Data;
 using Canopy.Core.Domain;
+using Canopy.Core.Observability;
 using Canopy.Functions.Helpers;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -14,17 +17,20 @@ public sealed class OperationsFunctions
     private readonly LedgerService _ledger;
     private readonly NotificationService _notifications;
     private readonly ICloudAdapter _cloud;
+    private readonly CanopyConfig _cfg;
 
     public OperationsFunctions(
         FunctionHttpHelper http,
         LedgerService ledger,
         NotificationService notifications,
-        ICloudAdapter cloud)
+        ICloudAdapter cloud,
+        CanopyConfig cfg)
     {
         _http = http;
         _ledger = ledger;
         _notifications = notifications;
         _cloud = cloud;
+        _cfg = cfg;
     }
 
     [Function("RunScan")]
@@ -38,12 +44,28 @@ public sealed class OperationsFunctions
                 throw new ForbiddenException("Operations access required");
             }
 
-            var count = await _ledger.ScanAsync(_cloud, ct);
-            return new OkObjectResult(new
+            using var activity = CanopyTelemetry.StartActivity("canopy.scan", trigger: "http", mode: _cfg.Mode);
+            var sw = Stopwatch.StartNew();
+            try
             {
-                resourcesDiscovered = count,
-                scannedAt = LedgerDatabase.NowIso()
-            });
+                var count = await _ledger.ScanAsync(_cloud, ct);
+                sw.Stop();
+                CanopyTelemetry.RecordScan(count, sw.Elapsed.TotalMilliseconds, _cfg.Mode, succeeded: true);
+                activity?.SetTag("canopy.scan.resources", count);
+                activity?.SetStatus(ActivityStatusCode.Ok);
+                return new OkObjectResult(new
+                {
+                    resourcesDiscovered = count,
+                    scannedAt = LedgerDatabase.NowIso()
+                });
+            }
+            catch (Exception ex)
+            {
+                sw.Stop();
+                CanopyTelemetry.RecordScan(0, sw.Elapsed.TotalMilliseconds, _cfg.Mode, succeeded: false);
+                CanopyTelemetry.RecordError(activity, ex);
+                throw;
+            }
         });
 
     [Function("RunNotify")]
@@ -57,11 +79,23 @@ public sealed class OperationsFunctions
                 throw new ForbiddenException("Operations access required");
             }
 
-            var results = await _notifications.NotifyAsync(ct: ct);
-            return new OkObjectResult(new
+            using var activity = CanopyTelemetry.StartActivity("canopy.notify", trigger: "http", mode: _cfg.Mode);
+            try
             {
-                results,
-                notifiedAt = LedgerDatabase.NowIso()
-            });
+                var results = await _notifications.NotifyAsync(ct: ct);
+                CanopyTelemetry.RecordNotifyOutcomes(results);
+                activity?.SetTag("canopy.notify.count", results.Count);
+                activity?.SetStatus(ActivityStatusCode.Ok);
+                return new OkObjectResult(new
+                {
+                    results,
+                    notifiedAt = LedgerDatabase.NowIso()
+                });
+            }
+            catch (Exception ex)
+            {
+                CanopyTelemetry.RecordError(activity, ex);
+                throw;
+            }
         });
 }

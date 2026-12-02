@@ -1,5 +1,8 @@
+using System.Diagnostics;
 using Canopy.Core.Cloud;
+using Canopy.Core.Config;
 using Canopy.Core.Domain;
+using Canopy.Core.Observability;
 using Canopy.Functions.Helpers;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -12,12 +15,18 @@ public sealed class PlanFunctions
     private readonly FunctionHttpHelper _http;
     private readonly LedgerService _ledger;
     private readonly ICloudAdapter _cloud;
+    private readonly CanopyConfig _cfg;
 
-    public PlanFunctions(FunctionHttpHelper http, LedgerService ledger, ICloudAdapter cloud)
+    public PlanFunctions(
+        FunctionHttpHelper http,
+        LedgerService ledger,
+        ICloudAdapter cloud,
+        CanopyConfig cfg)
     {
         _http = http;
         _ledger = ledger;
         _cloud = cloud;
+        _cfg = cfg;
     }
 
     [Function("PreviewTagPlan")]
@@ -32,9 +41,20 @@ public sealed class PlanFunctions
                 throw new ForbiddenException("Operations access required");
             }
 
-            _ = _ledger.GetScopedWorkload(wid, actor.IsOperator, actor.Teams);
-            var plan = await _ledger.CreatePlanAsync(_cloud, wid, actor.Actor, ct);
-            return new OkObjectResult(plan);
+            using var activity = CanopyTelemetry.StartActivity("canopy.preview", trigger: "http", mode: _cfg.Mode);
+            try
+            {
+                _ = _ledger.GetScopedWorkload(wid, actor.IsOperator, actor.Teams);
+                var plan = await _ledger.CreatePlanAsync(_cloud, wid, actor.Actor, ct);
+                activity?.SetTag("canopy.preview.entries", plan.Entries.Count);
+                activity?.SetStatus(ActivityStatusCode.Ok);
+                return new OkObjectResult(plan);
+            }
+            catch (Exception ex)
+            {
+                CanopyTelemetry.RecordError(activity, ex);
+                throw;
+            }
         });
 
     [Function("ApplyTagPlan")]
@@ -49,7 +69,19 @@ public sealed class PlanFunctions
                 throw new ForbiddenException("Operations access required");
             }
 
-            var result = await _ledger.ApplyPlanAsync(_cloud, pid, actor.Actor, ct);
-            return new OkObjectResult(result);
+            using var activity = CanopyTelemetry.StartActivity("canopy.apply", trigger: "http", mode: _cfg.Mode);
+            try
+            {
+                var result = await _ledger.ApplyPlanAsync(_cloud, pid, actor.Actor, ct);
+                CanopyTelemetry.RecordApplyOutcomes(result.Results);
+                activity?.SetTag("canopy.apply.count", result.Results.Count);
+                activity?.SetStatus(ActivityStatusCode.Ok);
+                return new OkObjectResult(result);
+            }
+            catch (Exception ex)
+            {
+                CanopyTelemetry.RecordError(activity, ex);
+                throw;
+            }
         });
 }
