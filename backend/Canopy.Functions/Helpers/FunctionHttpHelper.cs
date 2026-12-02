@@ -38,13 +38,14 @@ public sealed class FunctionHttpHelper
             var sessionCookie = req.Cookies[IdentityService.SessionCookieName];
             var csrfHeader = req.Headers[IdentityService.CsrfHeaderName].FirstOrDefault();
 
-            var actor = _identity.Authenticate(
+            var actor = await _identity.AuthenticateAsync(
                 hostName,
                 remoteIp,
                 principalHeader,
                 sessionCookie,
                 req.Method,
-                csrfHeader);
+                csrfHeader,
+                req.HttpContext.RequestAborted);
 
             if (actor.SetSessionCookieValue is not null)
             {
@@ -139,6 +140,8 @@ public sealed class FunctionHttpHelper
         {
             mode = _cfg.Mode,
             actor = actor.Actor,
+            displayName = actor.DisplayName,
+            userPrincipalName = actor.UserPrincipalName,
             isOperator = actor.IsOperator,
             teams = actor.Teams.OrderBy(x => x, StringComparer.Ordinal).ToArray(),
             csrfToken = actor.CsrfToken,

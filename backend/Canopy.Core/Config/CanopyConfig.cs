@@ -15,6 +15,9 @@ public sealed class TeamConfig
     [JsonPropertyName("members")]
     public List<string> Members { get; set; } = new();
 
+    [JsonPropertyName("entra_group_id")]
+    public string? EntraGroupId { get; set; }
+
     [JsonPropertyName("workflow_env")]
     public string WorkflowEnv { get; set; } = string.Empty;
 }
@@ -47,6 +50,9 @@ public sealed class CanopyConfig
 
     [JsonPropertyName("operators")]
     public List<string> Operators { get; set; } = new();
+
+    [JsonPropertyName("operator_group_id")]
+    public string? OperatorGroupId { get; set; }
 
     [JsonPropertyName("subscriptions")]
     public List<string> Subscriptions { get; set; } = new();
@@ -181,9 +187,44 @@ public static partial class SettingsLoader
             throw new ArgumentException("CANOPY_DB_PROVIDER must be sqlite or postgres");
         }
 
-        if (cfg.Subscriptions.Count == 0 || cfg.Operators.Count == 0 || cfg.Teams.Count == 0)
+        var hasOperatorGroup = !string.IsNullOrWhiteSpace(cfg.OperatorGroupId);
+        if (!string.IsNullOrEmpty(cfg.OperatorGroupId))
+        {
+            if (!Guid.TryParse(cfg.OperatorGroupId, out var parsedOpGroup))
+            {
+                throw new ArgumentException($"Invalid operator_group_id GUID: {cfg.OperatorGroupId}");
+            }
+
+            cfg.OperatorGroupId = parsedOpGroup.ToString("D").ToLowerInvariant();
+        }
+
+        if (cfg.Subscriptions.Count == 0 || (cfg.Operators.Count == 0 && !hasOperatorGroup) || cfg.Teams.Count == 0)
         {
             throw new ArgumentException("Configure subscriptions, operators and teams");
+        }
+
+        foreach (var (teamKey, team) in cfg.Teams)
+        {
+            if (team is null)
+            {
+                throw new ArgumentException($"Invalid team configuration: {teamKey}");
+            }
+
+            var hasTeamGroup = !string.IsNullOrWhiteSpace(team.EntraGroupId);
+            if (!string.IsNullOrEmpty(team.EntraGroupId))
+            {
+                if (!Guid.TryParse(team.EntraGroupId, out var parsedTeamGroup))
+                {
+                    throw new ArgumentException($"Invalid entra_group_id GUID for team '{teamKey}': {team.EntraGroupId}");
+                }
+
+                team.EntraGroupId = parsedTeamGroup.ToString("D").ToLowerInvariant();
+            }
+
+            if (team.Members.Count == 0 && !hasTeamGroup)
+            {
+                throw new ArgumentException($"Team '{teamKey}' must configure at least one member or an entra_group_id");
+            }
         }
 
         var normalizedSubs = new List<string>(cfg.Subscriptions.Count);
