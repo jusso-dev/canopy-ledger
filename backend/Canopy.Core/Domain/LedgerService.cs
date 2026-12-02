@@ -5,7 +5,6 @@ using Azure;
 using Canopy.Core.Cloud;
 using Canopy.Core.Config;
 using Canopy.Core.Data;
-using Microsoft.Data.Sqlite;
 
 namespace Canopy.Core.Domain;
 
@@ -19,13 +18,18 @@ public sealed class LedgerService
         "Confirmed"
     ];
 
-    private readonly LedgerDatabase _database;
+    private readonly ILedgerRepository _repository;
     private readonly CanopyConfig _cfg;
 
     public LedgerService(LedgerDatabase database, CanopyConfig cfg)
+        : this(new SqliteLedgerRepository(database), cfg)
     {
-        _database = database;
-        _cfg = cfg;
+    }
+
+    public LedgerService(ILedgerRepository repository, CanopyConfig cfg)
+    {
+        _repository = repository ?? throw new ArgumentNullException(nameof(repository));
+        _cfg = cfg ?? throw new ArgumentNullException(nameof(cfg));
     }
 
     public static string Fingerprint(object value)
@@ -46,11 +50,7 @@ public sealed class LedgerService
 
     public async Task<int> ScanAsync(ICloudAdapter cloud, CancellationToken ct = default)
     {
-        long baseline;
-        using (var readConn = _database.Connect())
-        {
-            baseline = LedgerDatabase.ExecuteScalar<long>(readConn, "SELECT coalesce(max(seq), 0) FROM audit");
-        }
+        var baseline = _repository.GetMaxAuditSeq();
 
         // Finish paging and validate every record before replacing the previous snapshot.
         var groups = new Dictionary<string, List<(ResourceRecord Record, string Label, string Sub)>>(StringComparer.Ordinal);
@@ -93,46 +93,29 @@ public sealed class LedgerService
             list.Add((record, name, sub));
         }
 
-        using var conn = _database.Connect();
-        LedgerDatabase.WithImmediateTransaction(conn, () =>
+        _repository.RunInTransaction(tx =>
         {
-            var currentSeq = LedgerDatabase.ExecuteScalar<long>(conn, "SELECT coalesce(max(seq), 0) FROM audit");
+            var currentSeq = tx.GetMaxAuditSeq();
             if (currentSeq != baseline)
             {
                 throw new ConflictException("Ledger changed during discovery. Retry the scan.");
             }
 
-            LedgerDatabase.ExecuteNonQuery(conn, "DELETE FROM resources");
+            tx.DeleteAllResources();
 
             foreach (var (wid, rows) in groups)
             {
                 var sig = ComputeSignature(rows.Select(x => x.Record), _cfg);
-                var existingSig = LedgerDatabase.ExecuteScalar<string>(
-                    conn,
-                    "SELECT signature FROM workloads WHERE id=$id",
-                    ("$id", wid));
+                var existingSig = tx.GetWorkloadSignature(wid);
 
                 if (existingSig is null)
                 {
-                    LedgerDatabase.ExecuteNonQuery(
-                        conn,
-                        "INSERT INTO workloads(id, name, sub, revision, signature) VALUES($id, $name, $sub, $rev, $sig)",
-                        ("$id", wid),
-                        ("$name", rows[0].Label),
-                        ("$sub", rows[0].Sub),
-                        ("$rev", GenerateVersion()),
-                        ("$sig", sig));
+                    tx.InsertWorkload(wid, rows[0].Label, rows[0].Sub, GenerateVersion(), sig);
                 }
                 else if (!string.Equals(existingSig, sig, StringComparison.Ordinal))
                 {
-                    LedgerDatabase.ExecuteNonQuery(
-                        conn,
-                        "UPDATE workloads SET revision=$rev, signature=$sig, confirmed=NULL, reviewer=NULL WHERE id=$id",
-                        ("$rev", GenerateVersion()),
-                        ("$sig", sig),
-                        ("$id", wid));
-                    LedgerDatabase.WriteAudit(
-                        conn,
+                    tx.UpdateWorkloadSignatureAndInvalidate(wid, GenerateVersion(), sig);
+                    tx.WriteAudit(
                         "inventory",
                         "review-invalidated",
                         wid,
@@ -141,27 +124,19 @@ public sealed class LedgerService
 
                 foreach (var (rec, _, _) in rows)
                 {
-                    LedgerDatabase.ExecuteNonQuery(
-                        conn,
-                        "INSERT INTO resources(id, workload, name, kind, tags, posture) VALUES($id, $wid, $name, $kind, $tags, $posture)",
-                        ("$id", rec.Id),
-                        ("$wid", rec.Workload),
-                        ("$name", rec.Name),
-                        ("$kind", rec.Kind),
-                        ("$tags", CanonicalJson.Dump(rec.Tags)),
-                        ("$posture", rec.Posture));
+                    tx.InsertResource(
+                        rec.Id,
+                        rec.Workload,
+                        rec.Name,
+                        rec.Kind,
+                        CanonicalJson.Dump(rec.Tags),
+                        rec.Posture);
                 }
             }
 
-            LedgerDatabase.ExecuteNonQuery(
-                conn,
-                "DELETE FROM workloads WHERE id NOT IN (SELECT workload FROM resources)");
-            LedgerDatabase.ExecuteNonQuery(
-                conn,
-                "INSERT OR REPLACE INTO meta VALUES('last_scan', $now)",
-                ("$now", LedgerDatabase.NowIso()));
-            LedgerDatabase.WriteAudit(
-                conn,
+            tx.DeleteOrphanWorkloads();
+            tx.SetMeta("last_scan", LedgerDatabase.NowIso());
+            tx.WriteAudit(
                 "inventory",
                 "scan",
                 null,
@@ -175,11 +150,7 @@ public sealed class LedgerService
         return seen.Count;
     }
 
-    public WorkloadView GetWorkload(string wid)
-    {
-        using var conn = _database.Connect();
-        return LoadWorkload(conn, wid);
-    }
+    public WorkloadView GetWorkload(string wid) => LoadWorkload(wid);
 
     public WorkloadView GetScopedWorkload(string wid, bool isOps, IReadOnlySet<string> actorTeams)
     {
@@ -200,22 +171,12 @@ public sealed class LedgerService
         var q = (query ?? string.Empty).Trim().ToLowerInvariant();
         var state = (queue ?? string.Empty).Trim();
 
-        using var conn = _database.Connect();
-        var ids = new List<string>();
-        using (var cmd = conn.CreateCommand())
-        {
-            cmd.CommandText = "SELECT id FROM workloads ORDER BY name";
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                ids.Add(reader.GetString(0));
-            }
-        }
+        var ids = _repository.GetAllWorkloadIdsOrderedByName();
 
         var items = new List<WorkloadView>();
         foreach (var id in ids)
         {
-            var w = LoadWorkload(conn, id);
+            var w = LoadWorkload(id);
             if (!isOps && (w.Assigned is null || !actorTeams.Contains(w.Assigned)))
             {
                 continue;
@@ -252,7 +213,7 @@ public sealed class LedgerService
             ? items
             : items.Where(w => string.Equals(w.Status, state, StringComparison.Ordinal)).ToList();
 
-        var lastScan = LedgerDatabase.ExecuteScalar<string>(conn, "SELECT value FROM meta WHERE key='last_scan'");
+        var lastScan = _repository.GetMeta("last_scan");
 
         return new WorkloadsListResponse
         {
@@ -274,10 +235,9 @@ public sealed class LedgerService
         string? criticality = null,
         IEnumerable<string>? exclusions = null)
     {
-        using var conn = _database.Connect();
-        return LedgerDatabase.WithImmediateTransaction(conn, () =>
+        return _repository.RunInTransaction(tx =>
         {
-            var w = LoadWorkload(conn, wid);
+            var w = LoadWorkload(tx, wid);
             var assignedMembers = w.Assigned is not null && _cfg.Teams.TryGetValue(w.Assigned, out var assignedTeam)
                 ? assignedTeam.Members
                 : [];
@@ -306,12 +266,7 @@ public sealed class LedgerService
                     throw new ValidationException("Select a different team");
                 }
 
-                LedgerDatabase.ExecuteNonQuery(
-                    conn,
-                    "UPDATE workloads SET team=$team, revision=$rev, confirmed=NULL, reviewer=NULL WHERE id=$id",
-                    ("$team", team),
-                    ("$rev", GenerateVersion()),
-                    ("$id", wid));
+                tx.UpdateWorkloadRedirect(wid, team, GenerateVersion());
 
                 detail = new Dictionary<string, object?>
                 {
@@ -344,22 +299,15 @@ public sealed class LedgerService
                 }
 
                 var sortedExcluded = excluded.OrderBy(x => x, StringComparer.Ordinal).ToList();
-                LedgerDatabase.ExecuteNonQuery(
-                    conn,
-                    """
-                    UPDATE workloads
-                    SET team=$team, classification=$cls, criticality=$crit, exclusions=$excl,
-                        confirmed=$now, reviewer=$actor, revision=$rev
-                    WHERE id=$id
-                    """,
-                    ("$team", team),
-                    ("$cls", clsVal),
-                    ("$crit", critVal),
-                    ("$excl", CanonicalJson.Dump(sortedExcluded)),
-                    ("$now", LedgerDatabase.NowIso()),
-                    ("$actor", actor),
-                    ("$rev", GenerateVersion()),
-                    ("$id", wid));
+                tx.UpdateWorkloadConfirm(
+                    wid,
+                    team,
+                    clsVal,
+                    critVal,
+                    CanonicalJson.Dump(sortedExcluded),
+                    LedgerDatabase.NowIso(),
+                    actor,
+                    GenerateVersion());
 
                 detail = new Dictionary<string, object>
                 {
@@ -374,8 +322,8 @@ public sealed class LedgerService
                 throw new ValidationException("Unknown decision");
             }
 
-            LedgerDatabase.WriteAudit(conn, actor, action, wid, detail);
-            return LoadWorkload(conn, wid);
+            tx.WriteAudit(actor, action, wid, detail);
+            return LoadWorkload(tx, wid);
         });
     }
 
@@ -390,10 +338,9 @@ public sealed class LedgerService
             throw new ForbiddenException("Operations access required");
         }
 
-        using var conn = _database.Connect();
-        return await _database.RunInTransactionAsync(conn, async () =>
+        return await _repository.RunInTransactionAsync(async tx =>
         {
-            var w = LoadWorkload(conn, wid);
+            var w = LoadWorkload(tx, wid);
             if (!string.Equals(w.Status, "Confirmed", StringComparison.Ordinal))
             {
                 throw new ConflictException("A current team confirmation is required");
@@ -452,14 +399,12 @@ public sealed class LedgerService
             }
 
             var pid = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
-            LedgerDatabase.ExecuteNonQuery(
-                conn,
-                "INSERT INTO plans(id, workload, revision, created, entries) VALUES($id, $wid, $rev, $created, $entries)",
-                ("$id", pid),
-                ("$wid", wid),
-                ("$rev", w.Revision),
-                ("$created", LedgerDatabase.NowIso()),
-                ("$entries", CanonicalJson.Dump(entries)));
+            tx.InsertPlan(
+                pid,
+                wid,
+                w.Revision,
+                LedgerDatabase.NowIso(),
+                CanonicalJson.Dump(entries));
 
             return new PlanPreviewResponse
             {
@@ -467,7 +412,7 @@ public sealed class LedgerService
                 Workload = w,
                 Entries = entries
             };
-        });
+        }, ct);
     }
 
     public async Task<ApplyPlanResponse> ApplyPlanAsync(
@@ -481,30 +426,15 @@ public sealed class LedgerService
             throw new ForbiddenException("Operations access required");
         }
 
-        string planWorkloadId;
-        long planRevision;
-        string planCreated;
-        List<PlanEntry> entries;
+        var plan = _repository.GetPlan(pid)
+            ?? throw new NotFoundException($"Plan not found: {pid}");
 
-        using (var readConn = _database.Connect())
-        {
-            using var cmd = readConn.CreateCommand();
-            cmd.CommandText = "SELECT workload, revision, created, entries FROM plans WHERE id=$id";
-            cmd.Parameters.AddWithValue("$id", pid);
-            using var reader = cmd.ExecuteReader();
-            if (!reader.Read())
-            {
-                throw new NotFoundException($"Plan not found: {pid}");
-            }
-
-            planWorkloadId = reader.GetString(0);
-            planRevision = reader.GetInt64(1);
-            planCreated = reader.GetString(2);
-            entries = JsonSerializer.Deserialize<List<PlanEntry>>(reader.GetString(3)) ?? new List<PlanEntry>();
-        }
+        var planWorkloadId = plan.Workload;
+        var planRevision = plan.Revision;
+        var planCreated = plan.Created;
+        var entries = JsonSerializer.Deserialize<List<PlanEntry>>(plan.EntriesJson) ?? new List<PlanEntry>();
 
         var results = new List<ApplyOutcome>();
-        using var conn = _database.Connect();
 
         foreach (var item in entries)
         {
@@ -519,9 +449,9 @@ public sealed class LedgerService
             }
 
             // Serialize each entry with reviews and inventory. A failed batch remains resumable.
-            var outcome = await _database.RunInTransactionAsync(conn, async () =>
+            var outcome = await _repository.RunInTransactionAsync(async tx =>
             {
-                var w = LoadWorkload(conn, planWorkloadId);
+                var w = LoadWorkload(tx, planWorkloadId);
                 var createdAt = DateTimeOffset.Parse(planCreated);
                 if (w.Revision != planRevision
                     || !string.Equals(w.Status, "Confirmed", StringComparison.Ordinal)
@@ -576,18 +506,25 @@ public sealed class LedgerService
 
                     if (state is "applied" or "already applied")
                     {
-                        LedgerDatabase.ExecuteNonQuery(
-                            conn,
-                            "UPDATE resources SET tags=$tags WHERE id=$id",
-                            ("$tags", CanonicalJson.Dump(live)),
-                            ("$id", rid));
+                        var updatedMembers = w.Members
+                            .Select(m => string.Equals(m.Id, rid, StringComparison.Ordinal)
+                                ? new ResourceRecord
+                                {
+                                    Id = m.Id,
+                                    Workload = m.Workload,
+                                    Name = m.Name,
+                                    Kind = m.Kind,
+                                    Tags = live,
+                                    Posture = m.Posture
+                                }
+                                : m)
+                            .ToList();
 
-                        var updatedMembers = LoadMembers(conn, w.Id);
-                        LedgerDatabase.ExecuteNonQuery(
-                            conn,
-                            "UPDATE workloads SET signature=$sig WHERE id=$id",
-                            ("$sig", ComputeSignature(updatedMembers, _cfg)),
-                            ("$id", w.Id));
+                        tx.UpdateResourceTagsAndWorkloadSignature(
+                            rid,
+                            CanonicalJson.Dump(live),
+                            w.Id,
+                            ComputeSignature(updatedMembers, _cfg));
                     }
                 }
                 catch (Exception exc) when (exc is RequestFailedException or UpstreamAzureException or InvalidOperationException or IOException or ArgumentException or KeyNotFoundException)
@@ -596,8 +533,7 @@ public sealed class LedgerService
                     state = "failed: " + exc.GetType().Name;
                 }
 
-                LedgerDatabase.WriteAudit(
-                    conn,
+                tx.WriteAudit(
                     actor,
                     "apply",
                     w.Id,
@@ -610,12 +546,12 @@ public sealed class LedgerService
                     });
 
                 return new ApplyOutcome { ResourceId = rid, State = state };
-            });
+            }, ct);
 
             results.Add(outcome);
         }
 
-        var finalWorkload = LoadWorkload(conn, planWorkloadId);
+        var finalWorkload = LoadWorkload(planWorkloadId);
         return new ApplyPlanResponse
         {
             PlanId = pid,
@@ -627,25 +563,7 @@ public sealed class LedgerService
     public AuditResponse GetAudit(long? before = null)
     {
         var cursor = before ?? long.MaxValue;
-        using var conn = _database.Connect();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT seq, at, actor, event, workload, detail FROM audit WHERE seq < $before ORDER BY seq DESC LIMIT 100";
-        cmd.Parameters.AddWithValue("$before", cursor);
-
-        var rows = new List<AuditEntry>();
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
-        {
-            rows.Add(new AuditEntry
-            {
-                Seq = reader.GetInt64(0),
-                At = reader.GetString(1),
-                Actor = reader.GetString(2),
-                Event = reader.GetString(3),
-                Workload = reader.IsDBNull(4) ? null : reader.GetString(4),
-                Detail = reader.GetString(5)
-            });
-        }
+        var rows = _repository.GetAuditRows(cursor, 100);
 
         return new AuditResponse
         {
@@ -690,40 +608,40 @@ public sealed class LedgerService
         return Fingerprint(items);
     }
 
-    internal WorkloadView LoadWorkload(SqliteConnection conn, string wid)
+    internal WorkloadView LoadWorkload(string wid)
     {
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            SELECT id, name, sub, revision, signature, team, classification, criticality,
-                   confirmed, reviewer, exclusions
-            FROM workloads
-            WHERE id=$id
-            """;
-        cmd.Parameters.AddWithValue("$id", wid);
+        var row = _repository.GetWorkloadRow(wid)
+            ?? throw new NotFoundException($"Workload not found: {wid}");
+        var members = _repository.GetWorkloadMembers(wid);
+        return BuildWorkloadView(row, members);
+    }
 
-        using var reader = cmd.ExecuteReader();
-        if (!reader.Read())
-        {
-            throw new NotFoundException($"Workload not found: {wid}");
-        }
+    internal WorkloadView LoadWorkload(ILedgerTransaction tx, string wid)
+    {
+        var row = tx.GetWorkloadRow(wid)
+            ?? throw new NotFoundException($"Workload not found: {wid}");
+        var members = tx.GetWorkloadMembers(wid);
+        return BuildWorkloadView(row, members);
+    }
 
+    private WorkloadView BuildWorkloadView(WorkloadRow row, List<ResourceRecord> members)
+    {
         var w = new WorkloadView
         {
-            Id = reader.GetString(0),
-            Name = reader.GetString(1),
-            Sub = reader.GetString(2),
-            Revision = reader.GetInt64(3),
-            Signature = reader.GetString(4),
-            Team = reader.IsDBNull(5) ? null : reader.GetString(5),
-            Classification = reader.IsDBNull(6) ? null : reader.GetString(6),
-            Criticality = reader.IsDBNull(7) ? null : reader.GetString(7),
-            Confirmed = reader.IsDBNull(8) ? null : reader.GetString(8),
-            Reviewer = reader.IsDBNull(9) ? null : reader.GetString(9),
-            Exclusions = JsonSerializer.Deserialize<List<string>>(reader.GetString(10)) ?? new List<string>()
+            Id = row.Id,
+            Name = row.Name,
+            Sub = row.Sub,
+            Revision = row.Revision,
+            Signature = row.Signature,
+            Team = row.Team,
+            Classification = row.Classification,
+            Criticality = row.Criticality,
+            Confirmed = row.Confirmed,
+            Reviewer = row.Reviewer,
+            Exclusions = JsonSerializer.Deserialize<List<string>>(row.ExclusionsJson) ?? new List<string>(),
+            Members = members
         };
-        reader.Close();
 
-        w.Members = LoadMembers(conn, wid);
         var exclusionSet = w.Exclusions.ToHashSet(StringComparer.Ordinal);
 
         foreach (var (field, key) in _cfg.TagKeys.AsDictionary())
@@ -799,29 +717,5 @@ public sealed class LedgerService
         }
 
         return w;
-    }
-
-    internal static List<ResourceRecord> LoadMembers(SqliteConnection conn, string wid)
-    {
-        var list = new List<ResourceRecord>();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT id, workload, name, kind, tags, posture FROM resources WHERE workload=$wid ORDER BY id";
-        cmd.Parameters.AddWithValue("$wid", wid);
-
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
-        {
-            list.Add(new ResourceRecord
-            {
-                Id = reader.GetString(0),
-                Workload = reader.GetString(1),
-                Name = reader.GetString(2),
-                Kind = reader.GetString(3),
-                Tags = JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(4)) ?? new Dictionary<string, string>(),
-                Posture = reader.GetString(5)
-            });
-        }
-
-        return list;
     }
 }
