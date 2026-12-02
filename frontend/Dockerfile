@@ -7,7 +7,10 @@ RUN npm ci
 COPY . .
 RUN npm run build
 
-FROM nginxinc/nginx-unprivileged:1.27-alpine
+FROM nginxinc/nginx-unprivileged:1.29-alpine-slim
+
+USER root
+RUN apk upgrade --no-cache
 
 ENV BACKEND_UPSTREAM=http://backend:80 \
     NGINX_ENVSUBST_FILTER=^BACKEND_UPSTREAM$
