@@ -25,3 +25,6 @@ RUN mkdir -p /data
 COPY --from=build /home/site/wwwroot /home/site/wwwroot
 
 EXPOSE 80
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:80/api/health || exit 1

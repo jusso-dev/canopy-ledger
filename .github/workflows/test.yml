@@ -33,6 +33,15 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  bicep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Bicep templates
+        run: |
+          az bicep build --file infra/main.bicep --stdout > /dev/null
+          az bicep build-params --file infra/main.bicepparam --stdout > /dev/null
+
   containers:
     runs-on: ubuntu-latest
     needs: [backend, frontend]
@@ -46,6 +55,31 @@ jobs:
           curl -fsS http://127.0.0.1:8080/api/session | grep -q '"demo-ops"'
           curl -fsS http://127.0.0.1:8080/api/workloads | grep -q '"Payroll"'
           curl -fsS http://127.0.0.1:8080/ | grep -q '<div id="root">'
+      - name: Resolve built container images
+        id: images
+        run: |
+          BACKEND_IMAGE=$(docker compose config --images | grep -E '(^|-)backend$' | head -n1)
+          FRONTEND_IMAGE=$(docker compose config --images | grep -E '(^|-)frontend$' | head -n1)
+          echo "backend=${BACKEND_IMAGE}" >> "$GITHUB_OUTPUT"
+          echo "frontend=${FRONTEND_IMAGE}" >> "$GITHUB_OUTPUT"
+      - name: Scan backend container image with Trivy
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ steps.images.outputs.backend }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL
+      - name: Scan frontend container image with Trivy
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ steps.images.outputs.frontend }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL
       - name: Tear down containers
         if: always()
         run: docker compose down -v
