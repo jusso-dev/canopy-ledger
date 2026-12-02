@@ -15,7 +15,14 @@ public sealed class ActorContext
     public required IReadOnlySet<string> Teams { get; init; }
     public required string CsrfToken { get; init; }
     public string? SetSessionCookieValue { get; init; }
+    public string? DisplayName { get; init; }
+    public string? UserPrincipalName { get; init; }
 }
+
+public sealed record AzurePrincipalDetails(
+    string ObjectId,
+    string? DisplayName,
+    string? UserPrincipalName);
 
 public sealed class DemoSessionPayload
 {
@@ -42,11 +49,13 @@ public sealed class IdentityService
 
     private readonly CanopyConfig _cfg;
     private readonly byte[] _sessionKeyBytes;
+    private readonly IGraphGroupResolver? _graphGroupResolver;
 
-    public IdentityService(CanopyConfig cfg, string sessionKeyHex)
+    public IdentityService(CanopyConfig cfg, string sessionKeyHex, IGraphGroupResolver? graphGroupResolver = null)
     {
         _cfg = cfg;
         _sessionKeyBytes = Encoding.UTF8.GetBytes(sessionKeyHex);
+        _graphGroupResolver = graphGroupResolver;
     }
 
     public ActorContext Authenticate(
@@ -57,7 +66,108 @@ public sealed class IdentityService
         string method,
         string? csrfHeaderValue)
     {
+        var (actor, displayName, userPrincipalName, csrf, newCookie) = ResolvePrincipalAndSession(
+            hostName,
+            remoteIp,
+            clientPrincipalHeader,
+            sessionCookieValue);
+
+        var (isOps, teams) = ResolveExplicitRoles(actor);
+
+        return FinalizeActorContext(
+            actor,
+            displayName,
+            userPrincipalName,
+            isOps,
+            teams,
+            csrf,
+            newCookie,
+            method,
+            csrfHeaderValue);
+    }
+
+    public async Task<ActorContext> AuthenticateAsync(
+        string? hostName,
+        string? remoteIp,
+        string? clientPrincipalHeader,
+        string? sessionCookieValue,
+        string method,
+        string? csrfHeaderValue,
+        CancellationToken ct = default)
+    {
+        var (actor, displayName, userPrincipalName, csrf, newCookie) = ResolvePrincipalAndSession(
+            hostName,
+            remoteIp,
+            clientPrincipalHeader,
+            sessionCookieValue);
+
+        var (isOps, teams) = await ResolveRolesAsync(actor, ct);
+
+        return FinalizeActorContext(
+            actor,
+            displayName,
+            userPrincipalName,
+            isOps,
+            teams,
+            csrf,
+            newCookie,
+            method,
+            csrfHeaderValue);
+    }
+
+    public async Task<(bool IsOperator, IReadOnlySet<string> Teams)> ResolveRolesAsync(
+        string actor,
+        CancellationToken ct = default)
+    {
+        var (isOps, teams) = ResolveExplicitRoles(actor);
+
+        if (_graphGroupResolver is null)
+        {
+            return (isOps, teams);
+        }
+
+        var groupIds = CollectConfiguredGroupIds();
+        if (groupIds.Count == 0)
+        {
+            return (isOps, teams);
+        }
+
+        var memberGroups = await _graphGroupResolver.CheckMemberGroupsAsync(actor, groupIds, ct);
+        if (memberGroups.Count == 0)
+        {
+            return (isOps, teams);
+        }
+
+        var matched = new HashSet<string>(memberGroups, StringComparer.OrdinalIgnoreCase);
+
+        if (!string.IsNullOrWhiteSpace(_cfg.OperatorGroupId)
+            && matched.Contains(_cfg.OperatorGroupId))
+        {
+            isOps = true;
+        }
+
+        foreach (var (teamKey, teamCfg) in _cfg.Teams)
+        {
+            if (!string.IsNullOrWhiteSpace(teamCfg.EntraGroupId)
+                && matched.Contains(teamCfg.EntraGroupId))
+            {
+                teams.Add(teamKey);
+            }
+        }
+
+        return (isOps, teams);
+    }
+
+    private (string Actor, string? DisplayName, string? UserPrincipalName, string Csrf, string? NewCookie)
+        ResolvePrincipalAndSession(
+            string? hostName,
+            string? remoteIp,
+            string? clientPrincipalHeader,
+            string? sessionCookieValue)
+    {
         string actor;
+        string? displayName = null;
+        string? userPrincipalName = null;
         string csrf;
         string? newCookie = null;
 
@@ -73,14 +183,20 @@ public sealed class IdentityService
             }
             else
             {
-                actor = _cfg.Operators[0];
+                actor = _cfg.Operators.FirstOrDefault()
+                    ?? _cfg.AllConfiguredActors().FirstOrDefault()
+                    ?? throw new ForbiddenException("No demo actors configured");
                 csrf = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(24));
                 newCookie = CreateSessionCookie(actor, csrf);
             }
         }
         else
         {
-            actor = ParseAzurePrincipal(clientPrincipalHeader);
+            var principal = ParseAzurePrincipalDetails(clientPrincipalHeader);
+            actor = principal.ObjectId;
+            displayName = principal.DisplayName;
+            userPrincipalName = principal.UserPrincipalName;
+
             var payload = TryVerifySessionCookie(sessionCookieValue);
             if (payload is not null && string.Equals(payload.Actor, actor, StringComparison.Ordinal))
             {
@@ -93,12 +209,49 @@ public sealed class IdentityService
             }
         }
 
+        return (actor, displayName, userPrincipalName, csrf, newCookie);
+    }
+
+    private (bool IsOperator, HashSet<string> Teams) ResolveExplicitRoles(string actor)
+    {
         var isOps = _cfg.Operators.Contains(actor, StringComparer.Ordinal);
         var teams = _cfg.Teams
             .Where(kvp => kvp.Value.Members.Contains(actor, StringComparer.Ordinal))
             .Select(kvp => kvp.Key)
             .ToHashSet(StringComparer.Ordinal);
+        return (isOps, teams);
+    }
 
+    private List<string> CollectConfiguredGroupIds()
+    {
+        var groupIds = new List<string>();
+        if (!string.IsNullOrWhiteSpace(_cfg.OperatorGroupId))
+        {
+            groupIds.Add(_cfg.OperatorGroupId);
+        }
+
+        foreach (var team in _cfg.Teams.Values)
+        {
+            if (!string.IsNullOrWhiteSpace(team.EntraGroupId))
+            {
+                groupIds.Add(team.EntraGroupId);
+            }
+        }
+
+        return groupIds;
+    }
+
+    private static ActorContext FinalizeActorContext(
+        string actor,
+        string? displayName,
+        string? userPrincipalName,
+        bool isOps,
+        IReadOnlySet<string> teams,
+        string csrf,
+        string? newCookie,
+        string method,
+        string? csrfHeaderValue)
+    {
         if (!isOps && teams.Count == 0)
         {
             throw new ForbiddenException("User is not configured as an operator or team reviewer");
@@ -118,7 +271,9 @@ public sealed class IdentityService
             IsOperator = isOps,
             Teams = teams,
             CsrfToken = csrf,
-            SetSessionCookieValue = newCookie
+            SetSessionCookieValue = newCookie,
+            DisplayName = displayName,
+            UserPrincipalName = userPrincipalName
         };
     }
 
@@ -183,7 +338,10 @@ public sealed class IdentityService
         }
     }
 
-    public string ParseAzurePrincipal(string? headerValue)
+    public string ParseAzurePrincipal(string? headerValue) =>
+        ParseAzurePrincipalDetails(headerValue).ObjectId;
+
+    public AzurePrincipalDetails ParseAzurePrincipalDetails(string? headerValue)
     {
         if (string.IsNullOrWhiteSpace(headerValue))
         {
@@ -233,7 +391,28 @@ public sealed class IdentityService
                 throw new ForbiddenException("Principal does not match configured tenant");
             }
 
-            return actor;
+            claims.TryGetValue("name", out var displayName);
+            if (string.IsNullOrWhiteSpace(displayName))
+            {
+                displayName = null;
+            }
+
+            string? upn = null;
+            if (claims.TryGetValue("preferred_username", out var preferred) && !string.IsNullOrWhiteSpace(preferred))
+            {
+                upn = preferred;
+            }
+            else if (claims.TryGetValue("upn", out var shortUpn) && !string.IsNullOrWhiteSpace(shortUpn))
+            {
+                upn = shortUpn;
+            }
+            else if (claims.TryGetValue("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn", out var xmlUpn)
+                && !string.IsNullOrWhiteSpace(xmlUpn))
+            {
+                upn = xmlUpn;
+            }
+
+            return new AzurePrincipalDetails(actor, displayName, upn);
         }
         catch (UnauthorizedException)
         {

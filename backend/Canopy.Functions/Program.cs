@@ -8,6 +8,7 @@ using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 var builder = FunctionsApplication.CreateBuilder(args);
 builder.ConfigureFunctionsWebApplication();
@@ -22,7 +23,7 @@ ICloudAdapter cloudAdapter = cfg.Mode == "demo"
     : new AzureCloudAdapter(cfg);
 var ledgerService = new LedgerService(repository, cfg);
 var notificationService = new NotificationService(repository, cfg, ledgerService);
-var identityService = new IdentityService(cfg, sessionKey);
+var preflightService = new PreflightService(cfg, repository);
 
 // Auto-seed demo inventory on fresh start when requested (default enabled in container demo).
 var autoSeed = Environment.GetEnvironmentVariable("CANOPY_AUTO_SEED_DEMO");
@@ -44,7 +45,17 @@ if (repository is SqliteLedgerRepository sqliteRepo)
 builder.Services.AddSingleton(cloudAdapter);
 builder.Services.AddSingleton(ledgerService);
 builder.Services.AddSingleton(notificationService);
-builder.Services.AddSingleton(identityService);
+builder.Services.AddSingleton(preflightService);
+builder.Services.AddSingleton<IGraphGroupResolver>(sp =>
+{
+    var logger = sp.GetRequiredService<ILogger<MicrosoftGraphGroupResolver>>();
+    return new MicrosoftGraphGroupResolver(cfg, onWarning: msg => logger.LogWarning("{GraphWarning}", msg));
+});
+builder.Services.AddSingleton(sp =>
+{
+    var resolver = cfg.Mode == "azure" ? sp.GetRequiredService<IGraphGroupResolver>() : null;
+    return new IdentityService(cfg, sessionKey, resolver);
+});
 builder.Services.AddSingleton<FunctionHttpHelper>();
 
 await builder.Build().RunAsync();
