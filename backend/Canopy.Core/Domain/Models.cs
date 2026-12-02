@@ -1,4 +1,6 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
+using Canopy.Core.Data;
 
 namespace Canopy.Core.Domain;
 
@@ -13,6 +15,182 @@ public sealed class NotFoundException(string message) : Exception(message);
 public sealed class ValidationException(string message) : Exception(message);
 
 public sealed class UpstreamAzureException(string message, Exception? inner = null) : Exception(message, inner);
+
+public sealed class PostureDetails
+{
+    public const string SourceResourceGraph = "Resource Graph";
+    public const string SourceDefenderForCloud = "Defender for Cloud";
+
+    [JsonPropertyName("publicNetworkAccess")]
+    public string PublicNetworkAccess { get; set; } = "Unknown";
+
+    [JsonPropertyName("privateEndpointCount")]
+    public int? PrivateEndpointCount { get; set; }
+
+    [JsonPropertyName("networkAclDefaultAction")]
+    public string NetworkAclDefaultAction { get; set; } = "Unknown";
+
+    [JsonPropertyName("defenderRecommendations")]
+    public int? DefenderRecommendations { get; set; }
+
+    [JsonPropertyName("provenance")]
+    public List<string> Provenance { get; set; } = new();
+
+    public static string NormalizePublicNetworkAccess(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return "Unknown";
+        }
+
+        var trimmed = value.Trim();
+        if (string.Equals(trimmed, "Enabled", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Enabled";
+        }
+
+        if (string.Equals(trimmed, "Disabled", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Disabled";
+        }
+
+        if (string.Equals(trimmed, "Unknown", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Unknown";
+        }
+
+        return trimmed;
+    }
+
+    public static string NormalizeNetworkAclDefaultAction(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return "Unknown";
+        }
+
+        var trimmed = value.Trim();
+        if (string.Equals(trimmed, "Allow", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Allow";
+        }
+
+        if (string.Equals(trimmed, "Deny", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Deny";
+        }
+
+        if (string.Equals(trimmed, "Not applicable", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Not applicable";
+        }
+
+        if (string.Equals(trimmed, "Unknown", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Unknown";
+        }
+
+        return trimmed;
+    }
+
+    public static List<string> NormalizeProvenance(IEnumerable<string>? provenance, bool hasDefenderSignal)
+    {
+        var list = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (provenance is not null)
+        {
+            foreach (var source in provenance)
+            {
+                if (!string.IsNullOrWhiteSpace(source))
+                {
+                    var trimmed = source.Trim();
+                    if (seen.Add(trimmed))
+                    {
+                        list.Add(trimmed);
+                    }
+                }
+            }
+        }
+
+        if (list.Count == 0)
+        {
+            list.Add(SourceResourceGraph);
+            seen.Add(SourceResourceGraph);
+            if (hasDefenderSignal && seen.Add(SourceDefenderForCloud))
+            {
+                list.Add(SourceDefenderForCloud);
+            }
+        }
+
+        return list;
+    }
+
+    public static PostureDetails Create(
+        string? publicNetworkAccess,
+        int? privateEndpointCount = null,
+        string? networkAclDefaultAction = null,
+        int? defenderRecommendations = null,
+        IEnumerable<string>? provenance = null)
+    {
+        var normalizedPrivateEndpoints = privateEndpointCount is >= 0 ? privateEndpointCount : null;
+        var normalizedDefender = defenderRecommendations is >= 0 ? defenderRecommendations : null;
+
+        return new PostureDetails
+        {
+            PublicNetworkAccess = NormalizePublicNetworkAccess(publicNetworkAccess),
+            PrivateEndpointCount = normalizedPrivateEndpoints,
+            NetworkAclDefaultAction = NormalizeNetworkAclDefaultAction(networkAclDefaultAction),
+            DefenderRecommendations = normalizedDefender,
+            Provenance = NormalizeProvenance(provenance, normalizedDefender.HasValue)
+        };
+    }
+
+    public static PostureDetails FromLegacy(string? rawPosture) =>
+        Create(
+            publicNetworkAccess: rawPosture,
+            privateEndpointCount: null,
+            networkAclDefaultAction: "Unknown",
+            defenderRecommendations: null,
+            provenance: [SourceResourceGraph]);
+
+    public static string SerializeForStorage(PostureDetails details)
+    {
+        var normalized = Create(
+            details.PublicNetworkAccess,
+            details.PrivateEndpointCount,
+            details.NetworkAclDefaultAction,
+            details.DefenderRecommendations,
+            details.Provenance);
+        return CanonicalJson.Dump(normalized);
+    }
+
+    public static PostureDetails ParseStored(string? stored)
+    {
+        if (!string.IsNullOrWhiteSpace(stored) && stored.TrimStart().StartsWith('{'))
+        {
+            try
+            {
+                var parsed = JsonSerializer.Deserialize<PostureDetails>(stored);
+                if (parsed is not null)
+                {
+                    return Create(
+                        parsed.PublicNetworkAccess,
+                        parsed.PrivateEndpointCount,
+                        parsed.NetworkAclDefaultAction,
+                        parsed.DefenderRecommendations,
+                        parsed.Provenance);
+                }
+            }
+            catch (JsonException)
+            {
+                // Fall back to legacy string parsing if stored text is not valid JSON.
+            }
+        }
+
+        return FromLegacy(stored);
+    }
+}
 
 public sealed class ResourceRecord
 {
@@ -33,6 +211,10 @@ public sealed class ResourceRecord
 
     [JsonPropertyName("posture")]
     public string Posture { get; set; } = "Unknown";
+
+    [JsonPropertyName("postureDetails")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PostureDetails? PostureDetails { get; set; }
 }
 
 public sealed class WorkloadView

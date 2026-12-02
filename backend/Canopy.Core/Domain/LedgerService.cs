@@ -20,17 +20,22 @@ public sealed class LedgerService
 
     private readonly ILedgerRepository _repository;
     private readonly CanopyConfig _cfg;
+    private readonly Func<DateTimeOffset> _utcNow;
 
-    public LedgerService(LedgerDatabase database, CanopyConfig cfg)
-        : this(new SqliteLedgerRepository(database), cfg)
+    public LedgerService(LedgerDatabase database, CanopyConfig cfg, Func<DateTimeOffset>? utcNow = null)
+        : this(new SqliteLedgerRepository(database), cfg, utcNow)
     {
     }
 
-    public LedgerService(ILedgerRepository repository, CanopyConfig cfg)
+    public LedgerService(ILedgerRepository repository, CanopyConfig cfg, Func<DateTimeOffset>? utcNow = null)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _cfg = cfg ?? throw new ArgumentNullException(nameof(cfg));
+        _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
     }
+
+    private string NowIso() =>
+        _utcNow().ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss+00:00");
 
     public static string Fingerprint(object value)
     {
@@ -73,7 +78,12 @@ public sealed class LedgerService
             }
 
             var wid = Fingerprint(new[] { sub, name.ToLowerInvariant() })[..24];
-            var posture = string.IsNullOrEmpty(r.PublicNetworkAccess) ? "Unknown" : r.PublicNetworkAccess;
+            var postureDetails = PostureDetails.Create(
+                r.PublicNetworkAccess,
+                r.PrivateEndpointCount,
+                r.NetworkAclDefaultAction,
+                r.DefenderRecommendations,
+                r.PostureProvenance);
 
             var record = new ResourceRecord
             {
@@ -82,7 +92,8 @@ public sealed class LedgerService
                 Name = r.Name,
                 Kind = r.Type,
                 Tags = tags,
-                Posture = posture
+                Posture = postureDetails.PublicNetworkAccess,
+                PostureDetails = postureDetails
             };
 
             if (!groups.TryGetValue(wid, out var list))
@@ -124,18 +135,20 @@ public sealed class LedgerService
 
                 foreach (var (rec, _, _) in rows)
                 {
+                    var serializedPosture = PostureDetails.SerializeForStorage(
+                        rec.PostureDetails ?? PostureDetails.FromLegacy(rec.Posture));
                     tx.InsertResource(
                         rec.Id,
                         rec.Workload,
                         rec.Name,
                         rec.Kind,
                         CanonicalJson.Dump(rec.Tags),
-                        rec.Posture);
+                        serializedPosture);
                 }
             }
 
             tx.DeleteOrphanWorkloads();
-            tx.SetMeta("last_scan", LedgerDatabase.NowIso());
+            tx.SetMeta("last_scan", NowIso());
             tx.WriteAudit(
                 "inventory",
                 "scan",
@@ -305,7 +318,7 @@ public sealed class LedgerService
                     clsVal,
                     critVal,
                     CanonicalJson.Dump(sortedExcluded),
-                    LedgerDatabase.NowIso(),
+                    NowIso(),
                     actor,
                     GenerateVersion());
 
@@ -403,7 +416,7 @@ public sealed class LedgerService
                 pid,
                 wid,
                 w.Revision,
-                LedgerDatabase.NowIso(),
+                NowIso(),
                 CanonicalJson.Dump(entries));
 
             return new PlanPreviewResponse
@@ -455,7 +468,7 @@ public sealed class LedgerService
                 var createdAt = DateTimeOffset.Parse(planCreated);
                 if (w.Revision != planRevision
                     || !string.Equals(w.Status, "Confirmed", StringComparison.Ordinal)
-                    || createdAt.AddMinutes(15) <= DateTimeOffset.UtcNow)
+                    || createdAt.AddMinutes(15) <= _utcNow())
                 {
                     throw new ConflictException("Preview expired or confirmation changed. Preview again.");
                 }
@@ -515,7 +528,8 @@ public sealed class LedgerService
                                     Name = m.Name,
                                     Kind = m.Kind,
                                     Tags = live,
-                                    Posture = m.Posture
+                                    Posture = m.Posture,
+                                    PostureDetails = m.PostureDetails
                                 }
                                 : m)
                             .ToList();
@@ -597,11 +611,18 @@ public sealed class LedgerService
     {
         var keys = cfg.TagKeys.Values();
         var items = rows
-            .Select(r => new object?[]
+            .Select(r =>
             {
-                r.Id,
-                keys.Select(k => TagHelpers.GetTag(r.Tags, k)).ToArray(),
-                r.Posture
+                var details = r.PostureDetails ?? PostureDetails.ParseStored(r.Posture);
+                return new object?[]
+                {
+                    r.Id,
+                    keys.Select(k => TagHelpers.GetTag(r.Tags, k)).ToArray(),
+                    details.PublicNetworkAccess,
+                    details.PrivateEndpointCount,
+                    details.NetworkAclDefaultAction,
+                    details.DefenderRecommendations
+                };
             })
             .OrderBy(x => (string)x[0]!, StringComparer.Ordinal)
             .ToList();
@@ -626,6 +647,20 @@ public sealed class LedgerService
 
     private WorkloadView BuildWorkloadView(WorkloadRow row, List<ResourceRecord> members)
     {
+        foreach (var member in members)
+        {
+            var details = member.PostureDetails is not null
+                ? PostureDetails.Create(
+                    member.PostureDetails.PublicNetworkAccess,
+                    member.PostureDetails.PrivateEndpointCount,
+                    member.PostureDetails.NetworkAclDefaultAction,
+                    member.PostureDetails.DefenderRecommendations,
+                    member.PostureDetails.Provenance)
+                : PostureDetails.ParseStored(member.Posture);
+            member.PostureDetails = details;
+            member.Posture = details.PublicNetworkAccess;
+        }
+
         var w = new WorkloadView
         {
             Id = row.Id,
@@ -697,7 +732,7 @@ public sealed class LedgerService
             : w.SuggestedOwner;
 
         var stale = w.Confirmed is not null
-            && DateTimeOffset.Parse(w.Confirmed).AddDays(_cfg.ReviewDays) <= DateTimeOffset.UtcNow;
+            && DateTimeOffset.Parse(w.Confirmed).AddDays(_cfg.ReviewDays) <= _utcNow();
 
         if (stale)
         {

@@ -252,4 +252,96 @@ describe("WorkloadDetailPage", () => {
       expect(screen.getByText("Tag Plan View")).toBeInTheDocument();
     });
   });
+
+  it("renders enriched posture details, provenance, and explicit Unknown fallbacks", async () => {
+    const storageId =
+      "/subscriptions/11111111-1111-4111-8111-111111111111/resourcegroups/payroll/providers/microsoft.storage/storageaccounts/payrolldocs";
+    const enrichedWorkload: WorkloadView = {
+      ...mockWorkload,
+      members: [
+        {
+          id: resourceOneId,
+          workload: "payroll-id",
+          name: "payroll-web",
+          kind: "Microsoft.Web/sites",
+          tags: { ownerTeam: "finance" },
+          posture: "Enabled",
+          postureDetails: {
+            publicNetworkAccess: "Enabled",
+            privateEndpointCount: 0,
+            networkAclDefaultAction: "Not applicable",
+            defenderRecommendations: 1,
+            provenance: ["Resource Graph", "Defender for Cloud"],
+          },
+        },
+        {
+          id: storageId,
+          workload: "payroll-id",
+          name: "payrolldocs",
+          kind: "Microsoft.Storage/storageAccounts",
+          tags: { ownerTeam: "finance" },
+          posture: "Disabled",
+          postureDetails: {
+            publicNetworkAccess: "Disabled",
+            privateEndpointCount: 1,
+            networkAclDefaultAction: "Deny",
+            defenderRecommendations: 0,
+            provenance: ["Resource Graph", "Defender for Cloud"],
+          },
+        },
+        {
+          id: resourceTwoId,
+          workload: "payroll-id",
+          name: "shared-sql",
+          kind: "Microsoft.Sql/servers",
+          tags: {},
+          posture: "Unknown",
+          postureDetails: {
+            publicNetworkAccess: "Unknown",
+            privateEndpointCount: null,
+            networkAclDefaultAction: "Unknown",
+            defenderRecommendations: null,
+            provenance: ["Resource Graph"],
+          },
+        },
+      ],
+    };
+    vi.spyOn(api, "getWorkload").mockResolvedValue(enrichedWorkload);
+
+    renderDetail(reviewerSession);
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Workload resources" })).toBeInTheDocument();
+    });
+
+    // Existing Azure posture disclaimer remains visible
+    expect(
+      screen.getByText(/An enabled value alone does not establish internet reachability/i)
+    ).toBeInTheDocument();
+
+    // Table headers cover all enriched posture columns
+    expect(screen.getByRole("columnheader", { name: "Public network access" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Private endpoints" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Network ACLs" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Defender findings" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Source" })).toBeInTheDocument();
+
+    const webRow = screen.getByText("payroll-web").closest("tr")!;
+    expect(within(webRow).getByText("Enabled")).toBeInTheDocument();
+    expect(within(webRow).getByText("None")).toBeInTheDocument();
+    expect(within(webRow).getByText("Not applicable")).toBeInTheDocument();
+    expect(within(webRow).getByText("1 active")).toBeInTheDocument();
+    expect(within(webRow).getByText("Resource Graph, Defender for Cloud")).toBeInTheDocument();
+
+    const storageRow = screen.getByText("payrolldocs").closest("tr")!;
+    expect(within(storageRow).getByText("Disabled")).toBeInTheDocument();
+    expect(within(storageRow).getByText("1 attached")).toBeInTheDocument();
+    expect(within(storageRow).getByText("Deny")).toBeInTheDocument();
+    expect(within(storageRow).getByText("None")).toBeInTheDocument();
+    expect(within(storageRow).getByText("Resource Graph, Defender for Cloud")).toBeInTheDocument();
+
+    const sqlRow = screen.getByText("shared-sql").closest("tr")!;
+    expect(within(sqlRow).getAllByText("Unknown")).toHaveLength(4);
+    expect(within(sqlRow).getByText("Resource Graph")).toBeInTheDocument();
+  });
 });

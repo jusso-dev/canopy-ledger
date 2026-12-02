@@ -24,6 +24,18 @@ public sealed class CloudResource
 
     [JsonPropertyName("publicNetworkAccess")]
     public string? PublicNetworkAccess { get; set; }
+
+    [JsonPropertyName("privateEndpointCount")]
+    public int? PrivateEndpointCount { get; set; }
+
+    [JsonPropertyName("networkAclDefaultAction")]
+    public string? NetworkAclDefaultAction { get; set; }
+
+    [JsonPropertyName("defenderRecommendations")]
+    public int? DefenderRecommendations { get; set; }
+
+    [JsonPropertyName("postureProvenance")]
+    public List<string>? PostureProvenance { get; set; }
 }
 
 public interface ICloudAdapter

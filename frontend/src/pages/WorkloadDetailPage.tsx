@@ -3,13 +3,45 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError, notifyUnauthorized } from "../api/client";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { StatusBadge } from "../components/StatusBadge";
-import type { SessionInfo, WorkloadView } from "../types/canopy";
+import type { ResourceRecord, SessionInfo, WorkloadView } from "../types/canopy";
 
 interface WorkloadDetailPageProps {
   session: SessionInfo;
 }
 
 const COPY_FEEDBACK_MS = 2000;
+
+function formatPrivateEndpoints(count: number | null | undefined): string {
+  if (count === null || count === undefined) {
+    return "Unknown";
+  }
+  return count === 0 ? "None" : `${count} attached`;
+}
+
+function formatDefenderFindings(count: number | null | undefined): string {
+  if (count === null || count === undefined) {
+    return "Unknown";
+  }
+  return count === 0 ? "None" : `${count} active`;
+}
+
+function formatProvenance(provenance: string[] | null | undefined): string {
+  if (!provenance || provenance.length === 0) {
+    return "Unknown";
+  }
+  return provenance.join(", ");
+}
+
+function getPostureSummary(resource: ResourceRecord) {
+  const details = resource.postureDetails;
+  return {
+    publicNetworkAccess: details?.publicNetworkAccess || resource.posture || "Unknown",
+    privateEndpoints: formatPrivateEndpoints(details?.privateEndpointCount),
+    networkAcls: details?.networkAclDefaultAction || "Unknown",
+    defenderFindings: formatDefenderFindings(details?.defenderRecommendations),
+    provenance: formatProvenance(details?.provenance),
+  };
+}
 
 export function WorkloadDetailPage({ session }: WorkloadDetailPageProps) {
   const { wid = "" } = useParams();
@@ -235,12 +267,17 @@ export function WorkloadDetailPage({ session }: WorkloadDetailPageProps) {
               <tr>
                 <th>Resource</th>
                 <th>Public network access</th>
+                <th>Private endpoints</th>
+                <th>Network ACLs</th>
+                <th>Defender findings</th>
+                <th>Source</th>
                 <th>Exclude from tagging</th>
               </tr>
             </thead>
             <tbody>
               {workload.members.map((r) => {
                 const isCopied = copiedId === r.id;
+                const posture = getPostureSummary(r);
                 return (
                   <tr key={r.id}>
                     <td>
@@ -265,7 +302,11 @@ export function WorkloadDetailPage({ session }: WorkloadDetailPageProps) {
                         </a>
                       </div>
                     </td>
-                    <td>{r.posture}</td>
+                    <td>{posture.publicNetworkAccess}</td>
+                    <td>{posture.privateEndpoints}</td>
+                    <td>{posture.networkAcls}</td>
+                    <td>{posture.defenderFindings}</td>
+                    <td>{posture.provenance}</td>
                     <td>
                       <input
                         type="checkbox"
