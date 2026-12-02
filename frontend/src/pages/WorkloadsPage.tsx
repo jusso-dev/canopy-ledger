@@ -1,9 +1,14 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, ApiError } from "../api/client";
+import { api, ApiError, notifyUnauthorized } from "../api/client";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { StatusBadge } from "../components/StatusBadge";
 import type { SessionInfo, WorkloadsListResponse } from "../types/canopy";
+import {
+  downloadTextFile,
+  workloadsToCsv,
+  workloadsToJson,
+} from "../utils/export";
 
 interface WorkloadsPageProps {
   session: SessionInfo;
@@ -16,10 +21,15 @@ const QUEUES = [
   "Confirmed",
 ];
 
+const UNASSIGNED_TEAM_FILTER = "unassigned";
+const SEARCH_DEBOUNCE_MS = 250;
+
 export function WorkloadsPage({ session }: WorkloadsPageProps) {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeQuery = searchParams.get("q") ?? "";
   const activeQueue = searchParams.get("queue") ?? "";
+  const activeSub = searchParams.get("sub") ?? "";
+  const activeTeam = searchParams.get("team") ?? "";
 
   const [inputQuery, setInputQuery] = useState(activeQuery);
   const [data, setData] = useState<WorkloadsListResponse | null>(null);
@@ -32,6 +42,35 @@ export function WorkloadsPage({ session }: WorkloadsPageProps) {
     setInputQuery(activeQuery);
   }, [activeQuery]);
 
+  const updateParams = useCallback(
+    (
+      patch: Partial<{ q: string; queue: string; sub: string; team: string }>,
+      replace = false
+    ) => {
+      const next = new URLSearchParams();
+      const nextQ = patch.q !== undefined ? patch.q : activeQuery;
+      const nextQueue = patch.queue !== undefined ? patch.queue : activeQueue;
+      const nextSub = patch.sub !== undefined ? patch.sub : activeSub;
+      const nextTeam = patch.team !== undefined ? patch.team : activeTeam;
+
+      if (nextQ) next.set("q", nextQ);
+      if (nextQueue) next.set("queue", nextQueue);
+      if (nextSub) next.set("sub", nextSub);
+      if (nextTeam) next.set("team", nextTeam);
+      setSearchParams(next, { replace });
+    },
+    [activeQuery, activeQueue, activeSub, activeTeam, setSearchParams]
+  );
+
+  useEffect(() => {
+    const trimmed = inputQuery.trim();
+    if (trimmed === activeQuery) return;
+    const timer = window.setTimeout(() => {
+      updateParams({ q: trimmed }, true);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [inputQuery, activeQuery, updateParams]);
+
   const loadWorkloads = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -39,6 +78,9 @@ export function WorkloadsPage({ session }: WorkloadsPageProps) {
       const res = await api.listWorkloads(activeQuery, activeQueue);
       setData(res);
     } catch (err) {
+      if (err instanceof ApiError && err.isUnauthorized) {
+        notifyUnauthorized();
+      }
       setError(err instanceof ApiError ? err.message : "Failed to load workloads");
     } finally {
       setLoading(false);
@@ -51,17 +93,20 @@ export function WorkloadsPage({ session }: WorkloadsPageProps) {
 
   function handleSearchSubmit(e: FormEvent) {
     e.preventDefault();
-    const next = new URLSearchParams();
-    if (inputQuery.trim()) next.set("q", inputQuery.trim());
-    if (activeQueue) next.set("queue", activeQueue);
-    setSearchParams(next);
+    updateParams({ q: inputQuery.trim() });
+  }
+
+  function handleClearSearch() {
+    setInputQuery("");
+    updateParams({ q: "" });
   }
 
   function handleQueueSelect(queue: string) {
-    const next = new URLSearchParams();
-    if (activeQuery) next.set("q", activeQuery);
-    if (queue) next.set("queue", queue);
-    setSearchParams(next);
+    updateParams({ queue });
+  }
+
+  function handleResetFacets() {
+    updateParams({ sub: "", team: "" });
   }
 
   async function handleRunScan() {
@@ -73,6 +118,9 @@ export function WorkloadsPage({ session }: WorkloadsPageProps) {
       setNotice(`Scan complete: ${res.resourcesDiscovered} resource(s) discovered.`);
       await loadWorkloads();
     } catch (err) {
+      if (err instanceof ApiError && err.isUnauthorized) {
+        notifyUnauthorized();
+      }
       setError(err instanceof ApiError ? err.message : "Scan failed");
     } finally {
       setBusyOp(null);
@@ -95,15 +143,61 @@ export function WorkloadsPage({ session }: WorkloadsPageProps) {
         );
       }
     } catch (err) {
+      if (err instanceof ApiError && err.isUnauthorized) {
+        notifyUnauthorized();
+      }
       setError(err instanceof ApiError ? err.message : "Notification run failed");
     } finally {
       setBusyOp(null);
     }
   }
 
+  const subscriptions = useMemo(() => {
+    const subs = new Set<string>();
+    for (const item of data?.items ?? []) {
+      if (item.sub) subs.add(item.sub);
+    }
+    if (activeSub) subs.add(activeSub);
+    return Array.from(subs).sort((a, b) => a.localeCompare(b));
+  }, [data, activeSub]);
+
+  const filteredItems = useMemo(() => {
+    if (!data) return [];
+    return data.items.filter((w) => {
+      if (activeSub && w.sub !== activeSub) return false;
+      if (activeTeam) {
+        const isUnassigned = !w.assigned || !session.config.teams[w.assigned];
+        if (activeTeam === UNASSIGNED_TEAM_FILTER) {
+          if (!isUnassigned) return false;
+        } else if (w.assigned !== activeTeam) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [data, activeSub, activeTeam, session.config.teams]);
+
+  function handleExportCsv() {
+    const stamp = new Date().toISOString().slice(0, 10);
+    const csv = workloadsToCsv(filteredItems, session.config);
+    downloadTextFile(csv, `canopy-workloads-${stamp}.csv`, "text/csv;charset=utf-8");
+  }
+
+  function handleExportJson() {
+    const stamp = new Date().toISOString().slice(0, 10);
+    const json = workloadsToJson(filteredItems, session.config);
+    downloadTextFile(
+      json,
+      `canopy-workloads-${stamp}.json`,
+      "application/json;charset=utf-8"
+    );
+  }
+
   const totalCount = data
     ? Object.values(data.counts).reduce((sum, val) => sum + val, 0)
     : 0;
+
+  const hasActiveFacets = Boolean(activeSub || activeTeam);
 
   return (
     <>
@@ -146,34 +240,99 @@ export function WorkloadsPage({ session }: WorkloadsPageProps) {
         </div>
       )}
 
-      <form onSubmit={handleSearchSubmit}>
-        <label htmlFor="q">Find a workload, resource or team</label>
-        <div className="search-row">
-          <input
-            id="q"
-            name="q"
-            type="search"
-            value={inputQuery}
-            onChange={(e) => setInputQuery(e.target.value)}
-            placeholder="Resource name or Azure ID"
-          />
-          <button type="submit">Search</button>
-          {activeQuery && (
+      <div className="filter-toolbar">
+        <form className="search-form" onSubmit={handleSearchSubmit}>
+          <label htmlFor="q">Find a workload, resource or team</label>
+          <div className="search-row">
+            <input
+              id="q"
+              name="q"
+              type="search"
+              value={inputQuery}
+              onChange={(e) => setInputQuery(e.target.value)}
+              placeholder="Resource name or Azure ID"
+            />
+            <button type="submit">Search</button>
+            {(inputQuery || activeQuery) && (
+              <button
+                type="button"
+                className="secondary"
+                onClick={handleClearSearch}
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        </form>
+
+        <div className="facet-controls">
+          <div className="facet-field">
+            <label htmlFor="sub-filter">Subscription</label>
+            <select
+              id="sub-filter"
+              name="sub"
+              value={activeSub}
+              onChange={(e) => updateParams({ sub: e.target.value })}
+            >
+              <option value="">All subscriptions</option>
+              {subscriptions.map((sub) => (
+                <option key={sub} value={sub}>
+                  {sub}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="facet-field">
+            <label htmlFor="team-filter">Support team</label>
+            <select
+              id="team-filter"
+              name="team"
+              value={activeTeam}
+              onChange={(e) => updateParams({ team: e.target.value })}
+            >
+              <option value="">All teams</option>
+              {Object.entries(session.config.teams).map(([key, team]) => (
+                <option key={key} value={key}>
+                  {team.name}
+                </option>
+              ))}
+              <option value={UNASSIGNED_TEAM_FILTER}>Unassigned</option>
+            </select>
+          </div>
+
+          {hasActiveFacets && (
             <button
               type="button"
-              className="secondary"
-              onClick={() => {
-                setInputQuery("");
-                const next = new URLSearchParams();
-                if (activeQueue) next.set("queue", activeQueue);
-                setSearchParams(next);
-              }}
+              className="secondary facet-reset"
+              onClick={handleResetFacets}
             >
-              Clear
+              Reset filters
             </button>
           )}
+
+          {session.isOperator && (
+            <div className="export-actions">
+              <button
+                type="button"
+                className="secondary"
+                disabled={filteredItems.length === 0}
+                onClick={handleExportCsv}
+              >
+                Export CSV
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={filteredItems.length === 0}
+                onClick={handleExportJson}
+              >
+                Export JSON
+              </button>
+            </div>
+          )}
         </div>
-      </form>
+      </div>
 
       <nav className="queues" aria-label="Review queues">
         <button
@@ -195,6 +354,12 @@ export function WorkloadsPage({ session }: WorkloadsPageProps) {
         ))}
       </nav>
 
+      {data && hasActiveFacets && (
+        <p className="meta-note filter-summary" role="status">
+          Showing {filteredItems.length} of {data.items.length} workload(s)
+        </p>
+      )}
+
       <div className="table-wrap">
         <table>
           <thead>
@@ -210,8 +375,8 @@ export function WorkloadsPage({ session }: WorkloadsPageProps) {
               <tr>
                 <td colSpan={4}>Loading workloads...</td>
               </tr>
-            ) : data && data.items.length > 0 ? (
-              data.items.map((w) => {
+            ) : data && filteredItems.length > 0 ? (
+              filteredItems.map((w) => {
                 const teamName =
                   w.assigned && session.config.teams[w.assigned]
                     ? session.config.teams[w.assigned].name
