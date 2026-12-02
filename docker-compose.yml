@@ -12,6 +12,9 @@ services:
       CANOPY_ALLOW_CONTAINER_DEMO: "true"
       CANOPY_AUTO_SEED_DEMO: "true"
       CANOPY_CONFIG: ${CANOPY_CONFIG:-}
+      CANOPY_SYNC_CRON: ${CANOPY_SYNC_CRON:-0 0 * * * *}
+      AzureWebJobs.ScheduledGovernanceSync.Disabled: ${CANOPY_DISABLE_TIMER:-true}
+      AzureWebJobsStorage: ${AZURE_WEBJOBS_STORAGE:-}
       # Required when running the linux/amd64 Azure Functions container under emulation on arm64 hosts
       DOTNET_EnableWriteXorExecute: ${DOTNET_EnableWriteXorExecute:-0}
     volumes:
@@ -41,5 +44,18 @@ services:
       retries: 10
       start_period: 5s
 
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:3.34.0
+    profiles:
+      - timer
+    command: azurite --blobHost 0.0.0.0 --queueHost 0.0.0.0 --tableHost 0.0.0.0 --location /data
+    ports:
+      - "10000:10000"
+      - "10001:10001"
+      - "10002:10002"
+    volumes:
+      - azurite_data:/data
+
 volumes:
   canopy_data:
+  azurite_data:
