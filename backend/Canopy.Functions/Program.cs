@@ -13,21 +13,22 @@ var builder = FunctionsApplication.CreateBuilder(args);
 builder.ConfigureFunctionsWebApplication();
 
 var cfg = SettingsLoader.Load();
-var database = new LedgerDatabase(cfg.DbPath);
-database.Initialise(cfg);
-var sessionKey = database.GetOrCreateSessionKey();
+var repository = LedgerRepositoryFactory.Create(cfg);
+repository.Initialise(cfg);
+var sessionKey = repository.GetOrCreateSessionKey();
 
-var cloudAdapter = CloudAdapterFactory.Create(database, cfg);
-var ledgerService = new LedgerService(database, cfg);
-var notificationService = new NotificationService(database, cfg, ledgerService);
+ICloudAdapter cloudAdapter = cfg.Mode == "demo"
+    ? new DemoCloudAdapter(repository, cfg)
+    : new AzureCloudAdapter(cfg);
+var ledgerService = new LedgerService(repository, cfg);
+var notificationService = new NotificationService(repository, cfg, ledgerService);
 var identityService = new IdentityService(cfg, sessionKey);
 
 // Auto-seed demo inventory on fresh start when requested (default enabled in container demo).
 var autoSeed = Environment.GetEnvironmentVariable("CANOPY_AUTO_SEED_DEMO");
 if (cfg.Mode == "demo" && (string.Equals(autoSeed, "true", StringComparison.OrdinalIgnoreCase) || autoSeed == "1"))
 {
-    using var conn = database.Connect();
-    var existingCount = LedgerDatabase.ExecuteScalar<long>(conn, "SELECT count(*) FROM workloads");
+    var existingCount = repository.GetWorkloadCount();
     if (existingCount == 0)
     {
         await ledgerService.ScanAsync(cloudAdapter);
@@ -35,7 +36,11 @@ if (cfg.Mode == "demo" && (string.Equals(autoSeed, "true", StringComparison.Ordi
 }
 
 builder.Services.AddSingleton(cfg);
-builder.Services.AddSingleton(database);
+builder.Services.AddSingleton<ILedgerRepository>(repository);
+if (repository is SqliteLedgerRepository sqliteRepo)
+{
+    builder.Services.AddSingleton(sqliteRepo.Database);
+}
 builder.Services.AddSingleton(cloudAdapter);
 builder.Services.AddSingleton(ledgerService);
 builder.Services.AddSingleton(notificationService);

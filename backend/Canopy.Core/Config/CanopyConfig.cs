@@ -79,6 +79,15 @@ public sealed class CanopyConfig
     public string DbPath { get; set; } = "instance/demo.sqlite";
 
     [JsonIgnore]
+    public string DbProvider { get; set; } = "sqlite";
+
+    [JsonIgnore]
+    public string? DbConnectionString { get; set; }
+
+    [JsonIgnore]
+    public bool DbUseManagedIdentity { get; set; }
+
+    [JsonIgnore]
     public bool AllowContainerDemo { get; set; }
 
     public Dictionary<string, string> GetTaxonomy(string field) => field switch
@@ -137,6 +146,18 @@ public static partial class SettingsLoader
                 ? envDb
                 : Path.Combine("instance", $"{mode}.sqlite"));
 
+        var dbProviderEnv = Environment.GetEnvironmentVariable("CANOPY_DB_PROVIDER");
+        cfg.DbProvider = string.IsNullOrWhiteSpace(dbProviderEnv)
+            ? "sqlite"
+            : dbProviderEnv.Trim().ToLowerInvariant();
+
+        var dbConnStr = Environment.GetEnvironmentVariable("CANOPY_DB_CONNECTION_STRING");
+        cfg.DbConnectionString = string.IsNullOrWhiteSpace(dbConnStr) ? null : dbConnStr;
+
+        var useManagedIdentity = Environment.GetEnvironmentVariable("CANOPY_DB_USE_MANAGED_IDENTITY");
+        cfg.DbUseManagedIdentity = string.Equals(useManagedIdentity, "true", StringComparison.OrdinalIgnoreCase)
+            || useManagedIdentity == "1";
+
         var allowContainerDemo = Environment.GetEnvironmentVariable("CANOPY_ALLOW_CONTAINER_DEMO");
         cfg.AllowContainerDemo = string.Equals(allowContainerDemo, "true", StringComparison.OrdinalIgnoreCase)
             || allowContainerDemo == "1";
@@ -150,6 +171,14 @@ public static partial class SettingsLoader
         if (cfg.Mode is not ("demo" or "azure"))
         {
             throw new ArgumentException("CANOPY_MODE must be demo or azure");
+        }
+
+        cfg.DbProvider = string.IsNullOrWhiteSpace(cfg.DbProvider)
+            ? "sqlite"
+            : cfg.DbProvider.Trim().ToLowerInvariant();
+        if (cfg.DbProvider is not ("sqlite" or "postgres"))
+        {
+            throw new ArgumentException("CANOPY_DB_PROVIDER must be sqlite or postgres");
         }
 
         if (cfg.Subscriptions.Count == 0 || cfg.Operators.Count == 0 || cfg.Teams.Count == 0)

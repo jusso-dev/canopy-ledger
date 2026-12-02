@@ -7,13 +7,18 @@ namespace Canopy.Core.Cloud;
 
 public sealed class DemoCloudAdapter : ICloudAdapter
 {
-    private readonly LedgerDatabase _database;
+    private readonly ILedgerRepository _repository;
     private readonly CanopyConfig _cfg;
 
     public DemoCloudAdapter(LedgerDatabase database, CanopyConfig cfg)
+        : this(new SqliteLedgerRepository(database), cfg)
     {
-        _database = database;
-        _cfg = cfg;
+    }
+
+    public DemoCloudAdapter(ILedgerRepository repository, CanopyConfig cfg)
+    {
+        _repository = repository ?? throw new ArgumentNullException(nameof(repository));
+        _cfg = cfg ?? throw new ArgumentNullException(nameof(cfg));
     }
 
     public async IAsyncEnumerable<CloudResource> InventoryAsync([EnumeratorCancellation] CancellationToken ct = default)
@@ -30,7 +35,6 @@ public sealed class DemoCloudAdapter : ICloudAdapter
         };
 
         var keys = _cfg.TagKeys;
-        using var conn = _database.Connect();
 
         foreach (var (group, kind, name, team, network) in rows)
         {
@@ -51,13 +55,9 @@ public sealed class DemoCloudAdapter : ICloudAdapter
                 tags[keys.Criticality] = "high";
             }
 
-            LedgerDatabase.ExecuteNonQuery(
-                conn,
-                "INSERT OR IGNORE INTO demo_tags VALUES($id, $tags)",
-                ("$id", ridLower),
-                ("$tags", CanonicalJson.Dump(tags)));
+            _repository.UpsertDemoTagsIfMissing(ridLower, CanonicalJson.Dump(tags));
 
-            var currentTags = ReadTagsFromConnection(conn, ridLower);
+            var currentTags = ReadTags(ridLower);
             yield return new CloudResource
             {
                 Id = rid,
@@ -75,50 +75,23 @@ public sealed class DemoCloudAdapter : ICloudAdapter
 
     public Task<Dictionary<string, string>> GetTagsAsync(string resourceId, CancellationToken ct = default)
     {
-        var ambient = _database.AmbientConnection;
-        if (ambient is not null)
-        {
-            return Task.FromResult(ReadTagsFromConnection(ambient, resourceId.ToLowerInvariant()));
-        }
-
-        using var conn = _database.Connect();
-        return Task.FromResult(ReadTagsFromConnection(conn, resourceId.ToLowerInvariant()));
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult(ReadTags(resourceId.ToLowerInvariant()));
     }
 
     public Task PatchTagsAsync(string resourceId, IReadOnlyDictionary<string, string> changes, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var ridLower = resourceId.ToLowerInvariant();
-        var ambient = _database.AmbientConnection;
-        if (ambient is not null)
-        {
-            var currentAmbient = ReadTagsFromConnection(ambient, ridLower);
-            var mergedAmbient = TagHelpers.MergeTags(currentAmbient, changes);
-            LedgerDatabase.ExecuteNonQuery(
-                ambient,
-                "UPDATE demo_tags SET tags=$tags WHERE id=$id",
-                ("$tags", CanonicalJson.Dump(mergedAmbient)),
-                ("$id", ridLower));
-            return Task.CompletedTask;
-        }
-
-        using var conn = _database.Connect();
-        var current = ReadTagsFromConnection(conn, ridLower);
+        var current = ReadTags(ridLower);
         var merged = TagHelpers.MergeTags(current, changes);
-        LedgerDatabase.ExecuteNonQuery(
-            conn,
-            "UPDATE demo_tags SET tags=$tags WHERE id=$id",
-            ("$tags", CanonicalJson.Dump(merged)),
-            ("$id", ridLower));
+        _repository.UpdateDemoTags(ridLower, CanonicalJson.Dump(merged));
         return Task.CompletedTask;
     }
 
-    private static Dictionary<string, string> ReadTagsFromConnection(Microsoft.Data.Sqlite.SqliteConnection conn, string ridLower)
+    private Dictionary<string, string> ReadTags(string ridLower)
     {
-        var json = LedgerDatabase.ExecuteScalar<string>(
-            conn,
-            "SELECT tags FROM demo_tags WHERE id=$id",
-            ("$id", ridLower));
-
+        var json = _repository.GetDemoTags(ridLower);
         if (json is null)
         {
             throw new KeyNotFoundException($"Demo resource tags not found: {ridLower}");

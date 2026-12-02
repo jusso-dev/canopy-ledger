@@ -9,16 +9,21 @@ public delegate Task CardDeliveryDelegate(CanopyConfig cfg, string team, object 
 
 public sealed class NotificationService
 {
-    private readonly LedgerDatabase _database;
+    private readonly ILedgerRepository _repository;
     private readonly CanopyConfig _cfg;
     private readonly LedgerService _ledger;
     private readonly HttpClient _http;
 
     public NotificationService(LedgerDatabase database, CanopyConfig cfg, LedgerService ledger, HttpClient? httpClient = null)
+        : this(new SqliteLedgerRepository(database), cfg, ledger, httpClient)
     {
-        _database = database;
-        _cfg = cfg;
-        _ledger = ledger;
+    }
+
+    public NotificationService(ILedgerRepository repository, CanopyConfig cfg, LedgerService ledger, HttpClient? httpClient = null)
+    {
+        _repository = repository ?? throw new ArgumentNullException(nameof(repository));
+        _cfg = cfg ?? throw new ArgumentNullException(nameof(cfg));
+        _ledger = ledger ?? throw new ArgumentNullException(nameof(ledger));
         _http = httpClient ?? CreateDefaultHttpClient();
     }
 
@@ -70,27 +75,16 @@ public sealed class NotificationService
         }
 
         var results = new List<NotificationResult>();
-        using var conn = _database.Connect();
-
-        var workloadIds = new List<string>();
-        using (var cmd = conn.CreateCommand())
-        {
-            cmd.CommandText = "SELECT id FROM workloads ORDER BY name";
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                workloadIds.Add(reader.GetString(0));
-            }
-        }
+        var workloadIds = _repository.GetAllWorkloadIdsOrderedByName();
 
         var deliver = customDeliver ?? SendCardAsync;
         var effectiveBase = string.IsNullOrEmpty(baseUrl) ? "http://localhost:8080" : baseUrl;
 
         foreach (var wid in workloadIds)
         {
-            var outcome = await LedgerDatabase.WithImmediateTransactionAsync<NotificationResult?>(conn, async () =>
+            var outcome = await _repository.RunInTransactionAsync<NotificationResult?>(async tx =>
             {
-                var w = _ledger.LoadWorkload(conn, wid);
+                var w = _ledger.LoadWorkload(tx, wid);
                 var team = w.Assigned;
                 if (string.Equals(w.Status, "Confirmed", StringComparison.Ordinal) || string.IsNullOrEmpty(team))
                 {
@@ -98,13 +92,7 @@ public sealed class NotificationService
                 }
 
                 var cycle = $"{w.Revision}:{team}:{w.Status}";
-                var alreadySent = LedgerDatabase.ExecuteScalar<long>(
-                    conn,
-                    "SELECT count(*) FROM deliveries WHERE workload=$wid AND cycle=$cycle",
-                    ("$wid", w.Id),
-                    ("$cycle", cycle));
-
-                if (alreadySent > 0)
+                if (tx.HasDelivery(w.Id, cycle))
                 {
                     return null;
                 }
@@ -120,8 +108,7 @@ public sealed class NotificationService
                 }
                 catch (Exception exc) when (exc is ValidationException or ArgumentException or IOException or HttpRequestException or InvalidOperationException or TaskCanceledException)
                 {
-                    LedgerDatabase.WriteAudit(
-                        conn,
+                    tx.WriteAudit(
                         "scheduler",
                         "notification-failed",
                         w.Id,
@@ -134,23 +121,17 @@ public sealed class NotificationService
                 }
 
                 var stamp = LedgerDatabase.NowIso();
-                LedgerDatabase.ExecuteNonQuery(
-                    conn,
-                    "INSERT INTO deliveries(workload, cycle, at) VALUES($wid, $cycle, $at)",
-                    ("$wid", w.Id),
-                    ("$cycle", cycle),
-                    ("$at", stamp));
+                tx.InsertDelivery(w.Id, cycle, stamp);
 
                 var state = _cfg.Mode == "demo" ? "demo-card" : "workflow-accepted";
-                LedgerDatabase.WriteAudit(
-                    conn,
+                tx.WriteAudit(
                     "scheduler",
                     state,
                     w.Id,
                     new Dictionary<string, object> { ["team"] = team });
 
                 return new NotificationResult { WorkloadId = w.Id, State = state };
-            });
+            }, ct);
 
             if (outcome is not null)
             {
