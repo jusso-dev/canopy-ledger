@@ -1,0 +1,37 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    platform: linux/amd64
+    ports:
+      - "7071:80"
+    environment:
+      CANOPY_MODE: ${CANOPY_MODE:-demo}
+      CANOPY_DB: /data/canopy.sqlite
+      CANOPY_ALLOW_CONTAINER_DEMO: "true"
+      CANOPY_AUTO_SEED_DEMO: "true"
+      CANOPY_CONFIG: ${CANOPY_CONFIG:-}
+      # Required when running the linux/amd64 Azure Functions container under emulation on arm64 hosts
+      DOTNET_EnableWriteXorExecute: ${DOTNET_EnableWriteXorExecute:-0}
+    volumes:
+      - canopy_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:80/api/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "8080:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  canopy_data:

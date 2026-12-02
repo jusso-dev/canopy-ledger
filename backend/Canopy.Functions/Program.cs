@@ -1,0 +1,45 @@
+using Canopy.Core.Auth;
+using Canopy.Core.Cloud;
+using Canopy.Core.Config;
+using Canopy.Core.Data;
+using Canopy.Core.Domain;
+using Canopy.Functions.Helpers;
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.Azure.Functions.Worker.Builder;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+var builder = FunctionsApplication.CreateBuilder(args);
+builder.ConfigureFunctionsWebApplication();
+
+var cfg = SettingsLoader.Load();
+var database = new LedgerDatabase(cfg.DbPath);
+database.Initialise(cfg);
+var sessionKey = database.GetOrCreateSessionKey();
+
+var cloudAdapter = CloudAdapterFactory.Create(database, cfg);
+var ledgerService = new LedgerService(database, cfg);
+var notificationService = new NotificationService(database, cfg, ledgerService);
+var identityService = new IdentityService(cfg, sessionKey);
+
+// Auto-seed demo inventory on fresh start when requested (default enabled in container demo).
+var autoSeed = Environment.GetEnvironmentVariable("CANOPY_AUTO_SEED_DEMO");
+if (cfg.Mode == "demo" && (string.Equals(autoSeed, "true", StringComparison.OrdinalIgnoreCase) || autoSeed == "1"))
+{
+    using var conn = database.Connect();
+    var existingCount = LedgerDatabase.ExecuteScalar<long>(conn, "SELECT count(*) FROM workloads");
+    if (existingCount == 0)
+    {
+        await ledgerService.ScanAsync(cloudAdapter);
+    }
+}
+
+builder.Services.AddSingleton(cfg);
+builder.Services.AddSingleton(database);
+builder.Services.AddSingleton(cloudAdapter);
+builder.Services.AddSingleton(ledgerService);
+builder.Services.AddSingleton(notificationService);
+builder.Services.AddSingleton(identityService);
+builder.Services.AddSingleton<FunctionHttpHelper>();
+
+await builder.Build().RunAsync();

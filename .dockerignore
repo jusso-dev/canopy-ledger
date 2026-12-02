@@ -1,0 +1,11 @@
+**/.git
+**/.gitignore
+**/bin
+**/obj
+**/node_modules
+**/dist
+**/instance
+**/*.sqlite
+**/*.sqlite-shm
+**/*.sqlite-wal
+.DS_Store

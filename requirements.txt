@@ -1,2 +1,0 @@
-# App Service Oryx installs the package and its declared dependencies.
-.
