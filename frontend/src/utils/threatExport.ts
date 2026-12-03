@@ -1,44 +1,24 @@
 import type { CatalogEntry, ClientConfig } from "../types/canopy";
 import { describeVulnerabilities, runtimeLabel } from "../components/RiskBadges";
-import { downloadTextFile, escapeCsvCell } from "./export";
+import { downloadTextFile, rowsToCsv } from "./export";
 
 export { downloadTextFile };
 
-export interface CatalogFilters {
-  team: string;
-  risk: string;
-  exposure: string;
-  stack: string;
-}
+export interface CatalogFilters { team: string; risk: string; exposure: string; stack: string; }
 
 export function filterCatalog(entries: CatalogEntry[], f: CatalogFilters): CatalogEntry[] {
-  return entries.filter((e) => {
-    if (f.risk !== "all" && e.risk.level !== f.risk) return false;
-    if (f.exposure !== "all" && e.compute.network.exposure !== f.exposure) return false;
-    if (f.stack !== "all" && !e.compute.runtimes.some((r) => r.stack === f.stack)) return false;
-    if (f.team !== "all") {
-      if (f.team === "unassigned" ? e.team !== null : e.team !== f.team) return false;
-    }
-    return true;
-  });
+  return entries.filter((e) =>
+    (f.risk === "all" || e.risk.level === f.risk) &&
+    (f.exposure === "all" || e.compute.network.exposure === f.exposure) &&
+    (f.stack === "all" || e.compute.runtimes.some((r) => r.stack === f.stack)) &&
+    (f.team === "all" || (f.team === "unassigned" ? e.team === null : e.team === f.team))
+  );
 }
 
 export interface CatalogExportRow {
-  resource: string;
-  resourceId: string;
-  hosting: string;
-  os: string;
-  workload: string;
-  supportTeam: string;
-  runtimes: string;
-  lifecycle: string;
-  vulnerabilities: string;
-  knownExploited: number;
-  exposure: string;
-  networkPaths: string;
-  images: string;
-  risk: string;
-  riskReasons: string;
+  resource: string; resourceId: string; hosting: string; os: string; workload: string;
+  supportTeam: string; runtimes: string; lifecycle: string; vulnerabilities: string;
+  knownExploited: number; exposure: string; networkPaths: string; images: string; risk: string; riskReasons: string;
 }
 
 export function buildCatalogRows(entries: CatalogEntry[], config: ClientConfig): CatalogExportRow[] {
@@ -65,32 +45,16 @@ export function buildCatalogRows(entries: CatalogEntry[], config: ClientConfig):
   }));
 }
 
-const HEADERS: Array<[keyof CatalogExportRow, string]> = [
-  ["resource", "Resource"],
-  ["resourceId", "Resource ID"],
-  ["hosting", "Hosting"],
-  ["os", "OS"],
-  ["workload", "Workload"],
-  ["supportTeam", "Support team"],
-  ["runtimes", "Runtimes"],
-  ["lifecycle", "Support lifecycle"],
-  ["vulnerabilities", "Known vulnerabilities"],
-  ["knownExploited", "Known exploited (KEV)"],
-  ["exposure", "Network exposure"],
-  ["networkPaths", "Network paths"],
-  ["images", "Container images"],
-  ["risk", "Risk"],
-  ["riskReasons", "Risk reasons"],
+const HEADERS: ReadonlyArray<readonly [keyof CatalogExportRow, string]> = [
+  ["resource", "Resource"], ["resourceId", "Resource ID"], ["hosting", "Hosting"], ["os", "OS"],
+  ["workload", "Workload"], ["supportTeam", "Support team"], ["runtimes", "Runtimes"],
+  ["lifecycle", "Support lifecycle"], ["vulnerabilities", "Known vulnerabilities"],
+  ["knownExploited", "Known exploited (KEV)"], ["exposure", "Network exposure"],
+  ["networkPaths", "Network paths"], ["images", "Container images"], ["risk", "Risk"], ["riskReasons", "Risk reasons"],
 ];
 
-export function catalogToCsv(entries: CatalogEntry[], config: ClientConfig): string {
-  const rows = buildCatalogRows(entries, config);
-  return [
-    HEADERS.map(([, h]) => escapeCsvCell(h)).join(","),
-    ...rows.map((row) => HEADERS.map(([k]) => escapeCsvCell(row[k])).join(",")),
-  ].join("\r\n");
-}
+export const catalogToCsv = (entries: CatalogEntry[], config: ClientConfig): string =>
+  rowsToCsv(buildCatalogRows(entries, config), HEADERS);
 
-export function catalogToJson(entries: CatalogEntry[], config: ClientConfig): string {
-  return JSON.stringify(buildCatalogRows(entries, config), null, 2);
-}
+export const catalogToJson = (entries: CatalogEntry[], config: ClientConfig): string =>
+  JSON.stringify(buildCatalogRows(entries, config), null, 2);

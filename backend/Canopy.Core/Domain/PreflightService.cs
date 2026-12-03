@@ -11,139 +11,66 @@ namespace Canopy.Core.Domain;
 
 public sealed class PreflightCheck
 {
-    [JsonPropertyName("name")]
-    public string Name { get; set; } = string.Empty;
-
-    [JsonPropertyName("status")]
-    public string Status { get; set; } = "ok";
-
-    [JsonPropertyName("message")]
-    public string Message { get; set; } = string.Empty;
-
-    [JsonPropertyName("details")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public object? Details { get; set; }
+    [JsonPropertyName("name")] public string Name { get; set; } = string.Empty;
+    [JsonPropertyName("status")] public string Status { get; set; } = "ok";
+    [JsonPropertyName("message")] public string Message { get; set; } = string.Empty;
+    [JsonPropertyName("details")] [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public object? Details { get; set; }
 }
 
 public sealed class PreflightReport
 {
-    [JsonPropertyName("status")]
-    public string Status { get; set; } = "ok";
-
-    [JsonPropertyName("mode")]
-    public string Mode { get; set; } = string.Empty;
-
-    [JsonPropertyName("checkedAt")]
-    public string CheckedAt { get; set; } = string.Empty;
-
-    [JsonPropertyName("checks")]
-    public List<PreflightCheck> Checks { get; set; } = new();
+    [JsonPropertyName("status")] public string Status { get; set; } = "ok";
+    [JsonPropertyName("mode")] public string Mode { get; set; } = string.Empty;
+    [JsonPropertyName("checkedAt")] public string CheckedAt { get; set; } = string.Empty;
+    [JsonPropertyName("checks")] public List<PreflightCheck> Checks { get; set; } = new();
 }
 
-public sealed class PreflightService
+public sealed class PreflightService(
+    CanopyConfig cfg, ILedgerRepository repository, IArmTokenProvider? armTokenProvider = null,
+    HttpClient? httpClient = null, string? armBaseUrl = null, Func<string, string?>? getEnvironmentVariable = null,
+    TimeProvider? timeProvider = null, ThreatIntelService? threatIntel = null)
 {
     public const string ResourceGraphCountQuery = "Resources | count";
 
-    private readonly CanopyConfig _cfg;
-    private readonly ILedgerRepository _repository;
-    private readonly IArmTokenProvider? _armTokenProvider;
-    private readonly HttpClient _http;
-    private readonly string _armBaseUrl;
-    private readonly Func<string, string?> _getEnvironmentVariable;
-    private readonly TimeProvider _timeProvider;
-    private readonly ThreatIntelService? _threatIntel;
+    private readonly CanopyConfig _cfg = cfg ?? throw new ArgumentNullException(nameof(cfg));
+    private readonly ILedgerRepository _repository = repository ?? throw new ArgumentNullException(nameof(repository));
+    private readonly string _armBaseUrl = (armBaseUrl ?? AzureCloudAdapter.DefaultArmBaseUrl).TrimEnd('/');
+    private readonly HttpClient _http = httpClient ?? CreateDefaultHttpClient();
+    private readonly Func<string, string?> _getEnv = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
 
-    public PreflightService(
-        CanopyConfig cfg,
-        ILedgerRepository repository,
-        IArmTokenProvider? armTokenProvider = null,
-        HttpClient? httpClient = null,
-        string? armBaseUrl = null,
-        Func<string, string?>? getEnvironmentVariable = null,
-        TimeProvider? timeProvider = null,
-        ThreatIntelService? threatIntel = null)
-    {
-        _cfg = cfg ?? throw new ArgumentNullException(nameof(cfg));
-        _repository = repository ?? throw new ArgumentNullException(nameof(repository));
-        _armBaseUrl = (armBaseUrl ?? AzureCloudAdapter.DefaultArmBaseUrl).TrimEnd('/');
-        _armTokenProvider = armTokenProvider;
-        _http = httpClient ?? CreateDefaultHttpClient();
-        _getEnvironmentVariable = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
-        _timeProvider = timeProvider ?? TimeProvider.System;
-        _threatIntel = threatIntel;
-    }
+    public static HttpClient CreateDefaultHttpClient() =>
+        new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) };
 
-    public static HttpClient CreateDefaultHttpClient()
-    {
-        var handler = new HttpClientHandler
-        {
-            AllowAutoRedirect = false
-        };
-        return new HttpClient(handler)
-        {
-            Timeout = TimeSpan.FromSeconds(20)
-        };
-    }
+    private static PreflightCheck Check(string name, string status, string message, object? details = null) =>
+        new() { Name = name, Status = status, Message = message, Details = details };
 
     public async Task<PreflightReport> RunAsync(CancellationToken ct = default)
     {
         var checks = new List<PreflightCheck>
         {
-            CheckConfig(),
-            await CheckDatabaseAsync(ct),
-            CheckTeamsWorkflows(),
-            await CheckSubscriptionsAsync(ct),
-            CheckEntraGroups()
+            CheckConfig(), await CheckDatabaseAsync(ct), CheckTeamsWorkflows(),
+            await CheckSubscriptionsAsync(ct), CheckEntraGroups()
         };
-
-        if (_threatIntel is not null)
-        {
-            checks.Add(CheckThreatIntel(_threatIntel));
-        }
-
-        var overallStatus = "ok";
-        if (checks.Any(c => string.Equals(c.Status, "error", StringComparison.Ordinal)))
-        {
-            overallStatus = "error";
-        }
-        else if (checks.Any(c => string.Equals(c.Status, "warning", StringComparison.Ordinal)))
-        {
-            overallStatus = "warning";
-        }
+        if (threatIntel is not null) checks.Add(CheckThreatIntel(threatIntel));
 
         return new PreflightReport
         {
-            Status = overallStatus,
-            Mode = _cfg.Mode,
-            CheckedAt = _timeProvider.GetUtcNow().ToString("yyyy-MM-ddTHH:mm:ss+00:00"),
-            Checks = checks
+            Status = checks.Any(c => c.Status == "error") ? "error" : checks.Any(c => c.Status == "warning") ? "warning" : "ok",
+            Mode = _cfg.Mode, CheckedAt = _time.GetUtcNow().ToString("yyyy-MM-ddTHH:mm:ss+00:00"), Checks = checks
         };
     }
 
     private PreflightCheck CheckThreatIntel(ThreatIntelService intel)
     {
-        var asOf = DateTimeOffset.TryParse(intel.Lifecycle.AsOf, out var parsed) ? parsed : (DateTimeOffset?)null;
-        var ageDays = asOf is null ? (int?)null : (int)(_timeProvider.GetUtcNow() - asOf.Value).TotalDays;
+        var ageDays = DateTimeOffset.TryParse(intel.Lifecycle.AsOf, out var p) ? (int)(_time.GetUtcNow() - p).TotalDays : (int?)null;
         var stale = ageDays is null or > 120;
         var feed = intel.FeedName;
-
-        return new PreflightCheck
-        {
-            Name = "threat_intel",
-            Status = feed is null || stale ? "warning" : "ok",
-            Message = feed is null
-                ? "CVE lookups disabled (CANOPY_CVE_FEED=off); runtime lifecycle only"
-                : stale
-                    ? $"Lifecycle snapshot is {ageDays} days old; run scripts/refresh-lifecycle.py and redeploy"
-                    : $"CVE feed: {feed}; lifecycle snapshot {intel.Lifecycle.AsOf}",
-            Details = new
-            {
-                vulnerabilityFeed = feed,
-                lifecycleSource = intel.Lifecycle.Source,
-                lifecycleSnapshot = intel.Lifecycle.AsOf,
-                lifecycleAgeDays = ageDays
-            }
-        };
+        return Check("threat_intel", feed is null || stale ? "warning" : "ok",
+            feed is null ? "CVE lookups disabled (CANOPY_CVE_FEED=off); runtime lifecycle only"
+                : stale ? $"Lifecycle snapshot is {ageDays} days old; run scripts/refresh-lifecycle.py and redeploy"
+                : $"CVE feed: {feed}; lifecycle snapshot {intel.Lifecycle.AsOf}",
+            new { vulnerabilityFeed = feed, lifecycleSource = intel.Lifecycle.Source, lifecycleSnapshot = intel.Lifecycle.AsOf, lifecycleAgeDays = ageDays });
     }
 
     private PreflightCheck CheckConfig()
@@ -151,29 +78,10 @@ public sealed class PreflightService
         try
         {
             SettingsLoader.Validate(_cfg);
-            return new PreflightCheck
-            {
-                Name = "config",
-                Status = "ok",
-                Message = "Configuration is valid",
-                Details = new
-                {
-                    teams = _cfg.Teams.Count,
-                    subscriptions = _cfg.Subscriptions.Count,
-                    reviewDays = _cfg.ReviewDays,
-                    tagKeys = _cfg.TagKeys.AsDictionary()
-                }
-            };
+            return Check("config", "ok", "Configuration is valid",
+                new { teams = _cfg.Teams.Count, subscriptions = _cfg.Subscriptions.Count, reviewDays = _cfg.ReviewDays, tagKeys = _cfg.TagKeys.AsDictionary() });
         }
-        catch (ArgumentException ex)
-        {
-            return new PreflightCheck
-            {
-                Name = "config",
-                Status = "error",
-                Message = ex.Message
-            };
-        }
+        catch (ArgumentException ex) { return Check("config", "error", ex.Message); }
     }
 
     private async Task<PreflightCheck> CheckDatabaseAsync(CancellationToken ct)
@@ -181,307 +89,98 @@ public sealed class PreflightService
         var provider = _repository.ProviderName;
         try
         {
-            var healthy = await _repository.CheckHealthAsync(ct);
-            return new PreflightCheck
-            {
-                Name = "database",
-                Status = healthy ? "ok" : "error",
-                Message = healthy
-                    ? $"Database ({provider}) is reachable"
-                    : $"Database ({provider}) health check failed",
-                Details = new
-                {
-                    provider
-                }
-            };
+            var ok = await _repository.CheckHealthAsync(ct);
+            return Check("database", ok ? "ok" : "error",
+                ok ? $"Database ({provider}) is reachable" : $"Database ({provider}) health check failed", new { provider });
         }
-        catch (Exception ex)
-        {
-            return new PreflightCheck
-            {
-                Name = "database",
-                Status = "error",
-                Message = $"Database ({provider}) health check failed: {ex.GetType().Name}",
-                Details = new
-                {
-                    provider
-                }
-            };
-        }
+        catch (Exception ex) { return Check("database", "error", $"Database ({provider}) health check failed: {ex.GetType().Name}", new { provider }); }
     }
 
     private PreflightCheck CheckTeamsWorkflows()
     {
-        var teamStatuses = new List<object>();
-        var missingCount = 0;
-        var invalidSchemeCount = 0;
-
-        foreach (var (teamKey, team) in _cfg.Teams.OrderBy(kvp => kvp.Key, StringComparer.Ordinal))
+        var list = new List<object>();
+        int missing = 0, invalid = 0;
+        foreach (var (key, team) in _cfg.Teams.OrderBy(k => k.Key, StringComparer.Ordinal))
         {
-            var envName = team.WorkflowEnv ?? string.Empty;
-            string status;
-
-            if (string.IsNullOrWhiteSpace(envName))
-            {
-                status = "missing";
-                missingCount++;
-            }
-            else
-            {
-                var rawValue = _getEnvironmentVariable(envName);
-                if (string.IsNullOrWhiteSpace(rawValue))
-                {
-                    status = "missing";
-                    missingCount++;
-                }
-                else if (!Uri.TryCreate(rawValue, UriKind.Absolute, out var uri)
-                    || !string.Equals(uri.Scheme, "https", StringComparison.OrdinalIgnoreCase)
-                    || string.IsNullOrEmpty(uri.Host))
-                {
-                    status = "invalid-scheme";
-                    invalidSchemeCount++;
-                }
-                else
-                {
-                    status = "pass";
-                }
-            }
-
-            teamStatuses.Add(new
-            {
-                team = teamKey,
-                workflowEnv = envName,
-                status
-            });
+            var env = team.WorkflowEnv ?? string.Empty;
+            var raw = string.IsNullOrWhiteSpace(env) ? null : _getEnv(env);
+            var status = string.IsNullOrWhiteSpace(raw) ? (++missing > 0 ? "missing" : "missing")
+                : !Uri.TryCreate(raw, UriKind.Absolute, out var u) || !string.Equals(u.Scheme, "https", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(u.Host)
+                    ? (++invalid > 0 ? "invalid-scheme" : "invalid-scheme") : "pass";
+            list.Add(new { team = key, workflowEnv = env, status });
         }
-
-        string checkStatus;
-        string message;
-        if (invalidSchemeCount > 0)
-        {
-            checkStatus = "error";
-            message = $"{invalidSchemeCount} team workflow URL(s) do not use HTTPS" +
-                (missingCount > 0 ? $" and {missingCount} are not configured" : string.Empty);
-        }
-        else if (missingCount > 0)
-        {
-            checkStatus = "warning";
-            message = $"{missingCount} of {_cfg.Teams.Count} team workflow environment variable(s) are not set";
-        }
-        else
-        {
-            checkStatus = "ok";
-            message = $"All {_cfg.Teams.Count} team workflow URL(s) are configured with HTTPS";
-        }
-
-        return new PreflightCheck
-        {
-            Name = "teams_workflows",
-            Status = checkStatus,
-            Message = message,
-            Details = new
-            {
-                teams = teamStatuses
-            }
-        };
+        var (st, msg) = invalid > 0
+            ? ("error", $"{invalid} team workflow URL(s) do not use HTTPS{(missing > 0 ? $" and {missing} are not configured" : string.Empty)}")
+            : missing > 0 ? ("warning", $"{missing} of {_cfg.Teams.Count} team workflow environment variable(s) are not set")
+            : ("ok", $"All {_cfg.Teams.Count} team workflow URL(s) are configured with HTTPS");
+        return Check("teams_workflows", st, msg, new { teams = list });
     }
 
     private async Task<PreflightCheck> CheckSubscriptionsAsync(CancellationToken ct)
     {
         if (!string.Equals(_cfg.Mode, "azure", StringComparison.Ordinal))
-        {
-            return new PreflightCheck
-            {
-                Name = "subscriptions",
-                Status = "ok",
-                Message = "Demo mode uses synthetic inventory",
-                Details = new
-                {
-                    subscriptions = _cfg.Subscriptions
-                        .Select(s => new { subscriptionId = s, status = "demo", accessible = true })
-                        .ToList()
-                }
-            };
-        }
-
-        var tokenProvider = _armTokenProvider
-            ?? new ManagedIdentityTokenProvider(_cfg.ManagedIdentityClientId, _armBaseUrl);
+            return Check("subscriptions", "ok", "Demo mode uses synthetic inventory",
+                new { subscriptions = _cfg.Subscriptions.Select(s => new { subscriptionId = s, status = "demo", accessible = true }).ToList() });
 
         string token;
-        try
-        {
-            token = await tokenProvider.GetTokenAsync(ct);
-        }
+        try { token = await (armTokenProvider ?? new ManagedIdentityTokenProvider(_cfg.ManagedIdentityClientId, _armBaseUrl)).GetTokenAsync(ct); }
         catch (Exception ex)
         {
-            return new PreflightCheck
-            {
-                Name = "subscriptions",
-                Status = "error",
-                Message = $"Unable to acquire Azure Resource Manager token: {ex.GetType().Name}",
-                Details = new
-                {
-                    inaccessibleSubscriptions = _cfg.Subscriptions.ToList()
-                }
-            };
+            return Check("subscriptions", "error", $"Unable to acquire Azure Resource Manager token: {ex.GetType().Name}",
+                new { inaccessibleSubscriptions = _cfg.Subscriptions.ToList() });
         }
 
         var url = $"{_armBaseUrl}/providers/Microsoft.ResourceGraph/resources?api-version={AzureCloudAdapter.ResourceGraphApiVersion}";
-        var results = new List<object>();
-        var inaccessible = new List<string>();
+        var checks = await Task.WhenAll(_cfg.Subscriptions.Select(sub => CheckSubAsync(url, token, sub, ct)));
+        var inaccessible = checks.Where(c => !c.Ok).Select(c => c.Sub).ToList();
+        return Check("subscriptions", inaccessible.Count > 0 ? "error" : "ok",
+            inaccessible.Count > 0
+                ? $"Inaccessible subscription(s) for Resource Graph Reader check: {string.Join(", ", inaccessible)}"
+                : $"All {_cfg.Subscriptions.Count} configured subscription(s) are accessible via Azure Resource Graph",
+            new { subscriptions = checks.Select(c => c.Detail).ToList(), inaccessibleSubscriptions = inaccessible });
+    }
 
-        foreach (var subscriptionId in _cfg.Subscriptions)
+    private async Task<(string Sub, bool Ok, object Detail)> CheckSubAsync(string url, string token, string sub, CancellationToken ct)
+    {
+        var payload = new { subscriptions = new[] { sub }, query = ResourceGraphCountQuery, options = new { resultFormat = "objectArray" } };
+        try
         {
-            var payload = new Dictionary<string, object>
-            {
-                ["subscriptions"] = new[] { subscriptionId },
-                ["query"] = ResourceGraphCountQuery,
-                ["options"] = new Dictionary<string, object>
-                {
-                    ["resultFormat"] = "objectArray"
-                }
-            };
-
-            try
-            {
-                using var req = new HttpRequestMessage(HttpMethod.Post, url);
-                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-                req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
-
-                using var res = await _http.SendAsync(req, ct);
-                var statusCode = (int)res.StatusCode;
-                if (statusCode is >= 200 and < 300)
-                {
-                    long? resourceCount = null;
-                    var body = await res.Content.ReadAsStringAsync(ct);
-                    if (!string.IsNullOrWhiteSpace(body))
-                    {
-                        resourceCount = TryReadResourceCount(body);
-                    }
-
-                    results.Add(new
-                    {
-                        subscriptionId,
-                        accessible = true,
-                        status = "ok",
-                        httpStatus = statusCode,
-                        resourceCount
-                    });
-                }
-                else
-                {
-                    inaccessible.Add(subscriptionId);
-                    results.Add(new
-                    {
-                        subscriptionId,
-                        accessible = false,
-                        status = "error",
-                        httpStatus = statusCode,
-                        reason = $"HTTP {statusCode}"
-                    });
-                }
-            }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
-            {
-                inaccessible.Add(subscriptionId);
-                results.Add(new
-                {
-                    subscriptionId,
-                    accessible = false,
-                    status = "error",
-                    reason = ex.GetType().Name
-                });
-            }
+            using var req = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json") };
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var res = await _http.SendAsync(req, ct);
+            var code = (int)res.StatusCode;
+            return code is >= 200 and < 300
+                ? (sub, true, (object)new { subscriptionId = sub, accessible = true, status = "ok", httpStatus = code, resourceCount = TryReadCount(await res.Content.ReadAsStringAsync(ct)) })
+                : (sub, false, new { subscriptionId = sub, accessible = false, status = "error", httpStatus = code, reason = $"HTTP {code}" });
         }
-
-        if (inaccessible.Count > 0)
-        {
-            return new PreflightCheck
-            {
-                Name = "subscriptions",
-                Status = "error",
-                Message = $"Inaccessible subscription(s) for Resource Graph Reader check: {string.Join(", ", inaccessible)}",
-                Details = new
-                {
-                    subscriptions = results,
-                    inaccessibleSubscriptions = inaccessible
-                }
-            };
-        }
-
-        return new PreflightCheck
-        {
-            Name = "subscriptions",
-            Status = "ok",
-            Message = $"All {_cfg.Subscriptions.Count} configured subscription(s) are accessible via Azure Resource Graph",
-            Details = new
-            {
-                subscriptions = results,
-                inaccessibleSubscriptions = inaccessible
-            }
-        };
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        { return (sub, false, new { subscriptionId = sub, accessible = false, status = "error", reason = ex.GetType().Name }); }
     }
 
     private PreflightCheck CheckEntraGroups()
     {
-        var teamsWithEntraGroup = _cfg.Teams.Values.Count(t => !string.IsNullOrWhiteSpace(t.EntraGroupId));
-        var teamsWithExplicitMembers = _cfg.Teams.Values.Count(t => t.Members.Count > 0);
-        var explicitMemberCount = _cfg.Teams.Values.Sum(t => t.Members.Count);
-        var operatorGroupConfigured = !string.IsNullOrWhiteSpace(_cfg.OperatorGroupId);
-        var explicitOperatorCount = _cfg.Operators.Count;
-
-        var message =
-            $"Teams using entra_group_id: {teamsWithEntraGroup}/{_cfg.Teams.Count} " +
-            $"(explicit member lists: {teamsWithExplicitMembers}/{_cfg.Teams.Count}, total explicit members: {explicitMemberCount}); " +
-            $"operator_group_id configured: {(operatorGroupConfigured ? "yes" : "no")} " +
-            $"(explicit operators: {explicitOperatorCount})";
-
-        return new PreflightCheck
-        {
-            Name = "entra_groups",
-            Status = "ok",
-            Message = message,
-            Details = new
-            {
-                totalTeams = _cfg.Teams.Count,
-                teamsWithEntraGroup,
-                teamsWithExplicitMembers,
-                explicitMemberCount,
-                operatorGroupConfigured,
-                explicitOperatorCount
-            }
-        };
+        var withGroup = _cfg.Teams.Values.Count(t => !string.IsNullOrWhiteSpace(t.EntraGroupId));
+        var withMembers = _cfg.Teams.Values.Count(t => t.Members.Count > 0);
+        var explicitMembers = _cfg.Teams.Values.Sum(t => t.Members.Count);
+        var opGroup = !string.IsNullOrWhiteSpace(_cfg.OperatorGroupId);
+        var explicitOps = _cfg.Operators.Count;
+        return Check("entra_groups", "ok",
+            $"Teams using entra_group_id: {withGroup}/{_cfg.Teams.Count} (explicit member lists: {withMembers}/{_cfg.Teams.Count}, total explicit members: {explicitMembers}); operator_group_id configured: {(opGroup ? "yes" : "no")} (explicit operators: {explicitOps})",
+            new { totalTeams = _cfg.Teams.Count, teamsWithEntraGroup = withGroup, teamsWithExplicitMembers = withMembers, explicitMemberCount = explicitMembers, operatorGroupConfigured = opGroup, explicitOperatorCount = explicitOps });
     }
 
-    private static long? TryReadResourceCount(string json)
+    private static long? TryReadCount(string json)
     {
+        if (string.IsNullOrWhiteSpace(json)) return null;
         try
         {
             using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.TryGetProperty("data", out var dataElem)
-                && dataElem.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var item in dataElem.EnumerateArray())
-                {
-                    if (item.ValueKind != JsonValueKind.Object)
-                    {
-                        continue;
-                    }
-
-                    if ((item.TryGetProperty("Count", out var countProp) || item.TryGetProperty("count_", out countProp))
-                        && countProp.ValueKind == JsonValueKind.Number
-                        && countProp.TryGetInt64(out var parsed))
-                    {
-                        return parsed;
-                    }
-                }
-            }
+            if (doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
+                foreach (var item in data.EnumerateArray())
+                    if (item.ValueKind == JsonValueKind.Object && (item.TryGetProperty("Count", out var p) || item.TryGetProperty("count_", out p)) && p.ValueKind == JsonValueKind.Number && p.TryGetInt64(out var n))
+                        return n;
         }
-        catch (JsonException)
-        {
-            // Count is informational; HTTP 2xx already proves Reader accessibility.
-        }
-
+        catch (JsonException) { }
         return null;
     }
 }

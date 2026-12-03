@@ -13,51 +13,45 @@ export interface ExportWorkloadRow {
   publicNetworkExposure: string;
 }
 
-const FORMULA_TRIGGER = /^[=+\-@\t\r]/;
+// INV-E2 fix: include leading '\n' alongside =, +, -, @, \t, \r so spreadsheet formula injection cannot bypass escaping.
+const FORMULA_TRIGGER = /^[=+\-@\t\r\n]/;
 
 export function escapeCsvCell(value: string | number | null | undefined): string {
-  if (value === null || value === undefined) {
-    return "";
-  }
+  if (value === null || value === undefined) return "";
   let text = String(value);
-  if (FORMULA_TRIGGER.test(text)) {
-    text = `'${text}`;
-  }
-  if (/[",\r\n]/.test(text)) {
-    return `"${text.replace(/"/g, '""')}"`;
-  }
-  return text;
+  if (FORMULA_TRIGGER.test(text)) text = `'${text}`;
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+export function rowsToCsv<T>(rows: T[], columns: ReadonlyArray<readonly [keyof T, string]>): string {
+  return [
+    columns.map(([, h]) => escapeCsvCell(h)).join(","),
+    ...rows.map((row) => columns.map(([k]) => escapeCsvCell(row[k] as string | number | null | undefined)).join(",")),
+  ].join("\r\n");
 }
 
 const POSTURE_ORDER = ["Enabled", "Disabled", "Unknown"];
 
 export function summarizePublicNetworkExposure(members: ResourceRecord[]): string {
-  if (members.length === 0) {
-    return "None";
-  }
-
+  if (members.length === 0) return "None";
   const counts = new Map<string, number>();
-  for (const member of members) {
-    const label = member.posture?.trim() || "Unknown";
+  for (const m of members) {
+    const label = m.posture?.trim() || "Unknown";
     counts.set(label, (counts.get(label) ?? 0) + 1);
   }
-
-  const orderedKeys = Array.from(counts.keys()).sort((a, b) => {
-    const idxA = POSTURE_ORDER.indexOf(a);
-    const idxB = POSTURE_ORDER.indexOf(b);
-    if (idxA !== -1 && idxB !== -1) return idxA - idxB;
-    if (idxA !== -1) return -1;
-    if (idxB !== -1) return 1;
-    return a.localeCompare(b);
-  });
-
-  return orderedKeys.map((key) => `${counts.get(key)} ${key}`).join(", ");
+  return Array.from(counts.keys())
+    .sort((a, b) => {
+      const ia = POSTURE_ORDER.indexOf(a), ib = POSTURE_ORDER.indexOf(b);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return a.localeCompare(b);
+    })
+    .map((k) => `${counts.get(k)} ${k}`)
+    .join(", ");
 }
 
-export function buildExportRows(
-  workloads: WorkloadView[],
-  config: ClientConfig
-): ExportWorkloadRow[] {
+export function buildExportRows(workloads: WorkloadView[], config: ClientConfig): ExportWorkloadRow[] {
   return workloads.map((w) => {
     const team = w.assigned ? config.teams[w.assigned] : null;
     return {
@@ -67,71 +61,29 @@ export function buildExportRows(
       contact: team ? team.contact : "Unknown",
       reviewStatus: w.status,
       confirmedAt: w.confirmed ?? "",
-      classification:
-        (w.classification && config.classification[w.classification]) ||
-        "Unknown",
-      criticality:
-        (w.criticality && config.criticality[w.criticality]) || "Unknown",
+      classification: (w.classification && config.classification[w.classification]) || "Unknown",
+      criticality: (w.criticality && config.criticality[w.criticality]) || "Unknown",
       resourceCount: w.members.length,
       publicNetworkExposure: summarizePublicNetworkExposure(w.members),
     };
   });
 }
 
-const CSV_HEADERS = [
-  "Workload name",
-  "Subscription",
-  "Support team",
-  "Contact",
-  "Review status",
-  "Confirmed at (UTC)",
-  "Data classification",
-  "Business impact",
-  "Resource count",
-  "Public network exposure",
-] as const;
+const WORKLOAD_COLUMNS: ReadonlyArray<readonly [keyof ExportWorkloadRow, string]> = [
+  ["workloadName", "Workload name"], ["subscription", "Subscription"], ["supportTeam", "Support team"],
+  ["contact", "Contact"], ["reviewStatus", "Review status"], ["confirmedAt", "Confirmed at (UTC)"],
+  ["classification", "Data classification"], ["criticality", "Business impact"],
+  ["resourceCount", "Resource count"], ["publicNetworkExposure", "Public network exposure"],
+];
 
-export function workloadsToCsv(
-  workloads: WorkloadView[],
-  config: ClientConfig
-): string {
-  const rows = buildExportRows(workloads, config);
-  const lines = [
-    CSV_HEADERS.map((h) => escapeCsvCell(h)).join(","),
-    ...rows.map((row) =>
-      [
-        row.workloadName,
-        row.subscription,
-        row.supportTeam,
-        row.contact,
-        row.reviewStatus,
-        row.confirmedAt,
-        row.classification,
-        row.criticality,
-        row.resourceCount,
-        row.publicNetworkExposure,
-      ]
-        .map((cell) => escapeCsvCell(cell))
-        .join(",")
-    ),
-  ];
-  return lines.join("\r\n");
-}
+export const workloadsToCsv = (workloads: WorkloadView[], config: ClientConfig): string =>
+  rowsToCsv(buildExportRows(workloads, config), WORKLOAD_COLUMNS);
 
-export function workloadsToJson(
-  workloads: WorkloadView[],
-  config: ClientConfig
-): string {
-  return JSON.stringify(buildExportRows(workloads, config), null, 2);
-}
+export const workloadsToJson = (workloads: WorkloadView[], config: ClientConfig): string =>
+  JSON.stringify(buildExportRows(workloads, config), null, 2);
 
-export function downloadTextFile(
-  content: string,
-  filename: string,
-  mimeType: string
-): void {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
+export function downloadTextFile(content: string, filename: string, mimeType: string): void {
+  const url = URL.createObjectURL(new Blob([content], { type: mimeType }));
   const link = document.createElement("a");
   link.href = url;
   link.download = filename;

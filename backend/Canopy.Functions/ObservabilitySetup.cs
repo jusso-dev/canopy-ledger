@@ -11,56 +11,23 @@ public static class ObservabilitySetup
 {
     public static IServiceCollection AddCanopyOpenTelemetry(this IServiceCollection services)
     {
-        var otlpEndpoint = Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT");
-        var appInsightsConnectionString = Environment.GetEnvironmentVariable("APPLICATIONINSIGHTS_CONNECTION_STRING");
-
-        var hasOtlp = !string.IsNullOrWhiteSpace(otlpEndpoint);
-        var hasAppInsights = !string.IsNullOrWhiteSpace(appInsightsConnectionString);
+        var hasOtlp = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT"));
+        var appInsights = Environment.GetEnvironmentVariable("APPLICATIONINSIGHTS_CONNECTION_STRING");
+        var hasAppInsights = !string.IsNullOrWhiteSpace(appInsights);
 
         services.AddOpenTelemetry()
-            .ConfigureResource(resource => resource.AddService(
-                serviceName: "canopy-ledger",
-                serviceVersion: CanopyTelemetry.Version))
-            .WithTracing(tracing =>
+            .ConfigureResource(r => r.AddService("canopy-ledger", serviceVersion: CanopyTelemetry.Version))
+            .WithTracing(t =>
             {
-                tracing
-                    .AddSource(CanopyTelemetry.SourceName)
-                    .AddHttpClientInstrumentation(options =>
-                    {
-                        options.RecordException = false;
-                    });
-
-                if (hasOtlp)
-                {
-                    tracing.AddOtlpExporter();
-                }
-
-                if (hasAppInsights)
-                {
-                    tracing.AddAzureMonitorTraceExporter(options =>
-                    {
-                        options.ConnectionString = appInsightsConnectionString;
-                    });
-                }
+                t.AddSource(CanopyTelemetry.SourceName).AddHttpClientInstrumentation(o => o.RecordException = false);
+                if (hasOtlp) t.AddOtlpExporter();
+                if (hasAppInsights) t.AddAzureMonitorTraceExporter(o => o.ConnectionString = appInsights);
             })
-            .WithMetrics(metrics =>
+            .WithMetrics(m =>
             {
-                metrics
-                    .AddMeter(CanopyTelemetry.MeterName)
-                    .AddHttpClientInstrumentation();
-
-                if (hasOtlp)
-                {
-                    metrics.AddOtlpExporter();
-                }
-
-                if (hasAppInsights)
-                {
-                    metrics.AddAzureMonitorMetricExporter(options =>
-                    {
-                        options.ConnectionString = appInsightsConnectionString;
-                    });
-                }
+                m.AddMeter(CanopyTelemetry.MeterName).AddHttpClientInstrumentation();
+                if (hasOtlp) m.AddOtlpExporter();
+                if (hasAppInsights) m.AddAzureMonitorMetricExporter(o => o.ConnectionString = appInsights);
             });
 
         return services;

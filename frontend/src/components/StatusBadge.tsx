@@ -1,33 +1,8 @@
-interface StatusBadgeProps {
-  status: string;
-}
-
-export function StatusBadge({ status }: StatusBadgeProps) {
-  let variant = "badge-unconfirmed";
-  const normalized = status.toLowerCase();
-
-  if (
-    normalized === "confirmed" ||
-    normalized === "applied" ||
-    normalized === "already applied" ||
-    normalized === "ok"
-  ) {
-    variant = "badge-confirmed";
-  } else if (
-    normalized.includes("overdue") ||
-    normalized.includes("drift") ||
-    normalized.includes("skipped") ||
-    normalized === "warning"
-  ) {
-    variant = "badge-overdue";
-  } else if (
-    normalized.includes("conflict") ||
-    normalized.includes("failed") ||
-    normalized.includes("unverified") ||
-    normalized === "error"
-  ) {
-    variant = "badge-conflict";
-  }
-
+export function StatusBadge({ status }: { status: string }) {
+  const n = status.toLowerCase();
+  const variant = n === "confirmed" || n === "applied" || n === "already applied" || n === "ok" ? "badge-confirmed"
+    : n.includes("overdue") || n.includes("drift") || n.includes("skipped") || n === "warning" ? "badge-overdue"
+    : n.includes("conflict") || n.includes("failed") || n.includes("unverified") || n === "error" ? "badge-conflict"
+    : "badge-unconfirmed";
   return <span className={`badge ${variant}`}>{status}</span>;
 }

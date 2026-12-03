@@ -12,29 +12,20 @@ public sealed class NotificationService
 {
     public const int MaxReminders = 2;
     public const string EscalationTargetKey = "escalation";
+    private static readonly HashSet<string> EmptyTeams = new(StringComparer.Ordinal);
+    private sealed record DeliveryCache(string Stamp, HashSet<(string, string)> Deliveries, Dictionary<string, string> Stamps);
 
     private readonly ILedgerRepository _repository;
     private readonly CanopyConfig _cfg;
     private readonly LedgerService _ledger;
     private readonly HttpClient _http;
     private readonly Func<DateTimeOffset> _utcNow;
+    private volatile DeliveryCache? _deliveryCache;
 
-    public NotificationService(
-        LedgerDatabase database,
-        CanopyConfig cfg,
-        LedgerService ledger,
-        HttpClient? httpClient = null,
-        Func<DateTimeOffset>? utcNow = null)
-        : this(new SqliteLedgerRepository(database), cfg, ledger, httpClient, utcNow)
-    {
-    }
+    public NotificationService(LedgerDatabase database, CanopyConfig cfg, LedgerService ledger, HttpClient? httpClient = null, Func<DateTimeOffset>? utcNow = null)
+        : this(new SqliteLedgerRepository(database), cfg, ledger, httpClient, utcNow) { }
 
-    public NotificationService(
-        ILedgerRepository repository,
-        CanopyConfig cfg,
-        LedgerService ledger,
-        HttpClient? httpClient = null,
-        Func<DateTimeOffset>? utcNow = null)
+    public NotificationService(ILedgerRepository repository, CanopyConfig cfg, LedgerService ledger, HttpClient? httpClient = null, Func<DateTimeOffset>? utcNow = null)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _cfg = cfg ?? throw new ArgumentNullException(nameof(cfg));
@@ -43,489 +34,237 @@ public sealed class NotificationService
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
     }
 
-    public static HttpClient CreateDefaultHttpClient()
-    {
-        var handler = new HttpClientHandler
-        {
-            AllowAutoRedirect = false
-        };
-        return new HttpClient(handler)
-        {
-            Timeout = TimeSpan.FromSeconds(20)
-        };
-    }
+    public static HttpClient CreateDefaultHttpClient() =>
+        new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) };
 
-    public Task SendCardAsync(CanopyConfig cfg, string team, object payload, CancellationToken ct = default)
-    {
-        var envVar = cfg.Teams[team].WorkflowEnv;
-        return PostToWorkflowEnvAsync(
-            envVar,
-            "Configure an HTTPS Teams Workflow URL for this team",
-            payload,
-            ct);
-    }
+    public Task SendCardAsync(CanopyConfig cfg, string team, object payload, CancellationToken ct = default) =>
+        PostToWorkflowEnvAsync(cfg.Teams[team].WorkflowEnv, "Configure an HTTPS Teams Workflow URL for this team", payload, ct);
 
-    public Task SendEscalationCardAsync(CanopyConfig cfg, object payload, CancellationToken ct = default)
-    {
-        return PostToWorkflowEnvAsync(
-            cfg.EscalationWorkflowEnv,
-            "Configure an HTTPS Teams Workflow URL for escalations",
-            payload,
-            ct);
-    }
+    public Task SendEscalationCardAsync(CanopyConfig cfg, object payload, CancellationToken ct = default) =>
+        PostToWorkflowEnvAsync(cfg.EscalationWorkflowEnv, "Configure an HTTPS Teams Workflow URL for escalations", payload, ct);
 
-    private async Task PostToWorkflowEnvAsync(
-        string? envVar,
-        string missingUrlMessage,
-        object payload,
-        CancellationToken ct)
+    private async Task PostToWorkflowEnvAsync(string? envVar, string missingMsg, object payload, CancellationToken ct)
     {
-        var url = string.IsNullOrWhiteSpace(envVar)
-            ? string.Empty
-            : (Environment.GetEnvironmentVariable(envVar) ?? string.Empty);
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
-            || !string.Equals(uri.Scheme, "https", StringComparison.OrdinalIgnoreCase)
-            || string.IsNullOrEmpty(uri.Host))
-        {
-            throw new ValidationException(missingUrlMessage);
-        }
+        var url = string.IsNullOrWhiteSpace(envVar) ? string.Empty : (Environment.GetEnvironmentVariable(envVar) ?? string.Empty);
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !string.Equals(uri.Scheme, "https", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(uri.Host))
+            throw new ValidationException(missingMsg);
 
         using var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
         using var res = await _http.PostAsync(uri, content, ct);
-        var status = (int)res.StatusCode;
-        if (status < 200 || status >= 300)
-        {
-            throw new InvalidOperationException($"Teams returned HTTP {status}");
-        }
+        if ((int)res.StatusCode is < 200 or >= 300) throw new InvalidOperationException($"Teams returned HTTP {(int)res.StatusCode}");
     }
 
-    public async Task<List<NotificationResult>> NotifyAsync(
-        CardDeliveryDelegate? customDeliver = null,
-        CancellationToken ct = default)
+    public async Task<List<NotificationResult>> NotifyAsync(CardDeliveryDelegate? customDeliver = null, CancellationToken ct = default)
     {
         var baseUrl = (_cfg.PublicUrl ?? string.Empty).TrimEnd('/');
-        if (_cfg.Mode == "azure")
-        {
-            if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var parsedBase)
-                || !string.Equals(parsedBase.Scheme, "https", StringComparison.OrdinalIgnoreCase)
-                || string.IsNullOrEmpty(parsedBase.Host))
-            {
-                throw new ValidationException("Set public_url to the authenticated HTTPS site");
-            }
-        }
-
-        var results = new List<NotificationResult>();
-        var workloadIds = _repository.GetAllWorkloadIdsOrderedByName();
+        if (_cfg.Mode == "azure" && (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var parsed)
+            || !string.Equals(parsed.Scheme, "https", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(parsed.Host)))
+            throw new ValidationException("Set public_url to the authenticated HTTPS site");
 
         var deliver = customDeliver ?? SendCardAsync;
         var effectiveBase = string.IsNullOrEmpty(baseUrl) ? "http://localhost:8080" : baseUrl;
+        var now = _utcNow().ToUniversalTime();
 
-        foreach (var wid in workloadIds)
+        var preSeq = _repository.GetMaxAuditSeq();
+        var workloads = _ledger.ListWorkloads(true, EmptyTeams).Items;
+        var stamp = _repository.GetDeliveryCacheStamp();
+        HashSet<(string, string)> deliveries;
+        Dictionary<string, string> stamps;
+        if (stamp is not null && _deliveryCache is { } dc && dc.Stamp == stamp)
+            (deliveries, stamps) = (dc.Deliveries, dc.Stamps);
+        else
         {
-            var outcomes = await _repository.RunInTransactionAsync(async tx =>
-            {
-                var workloadResults = new List<NotificationResult>();
-                var w = _ledger.LoadWorkload(tx, wid);
-                var team = w.Assigned;
-                if (string.Equals(w.Status, "Confirmed", StringComparison.Ordinal) || string.IsNullOrEmpty(team))
-                {
-                    return workloadResults;
-                }
+            deliveries = _repository.GetAllDeliveries();
+            stamps = _repository.GetMetaByPrefix("delivery_at:");
+            if (stamp is not null) _deliveryCache = new DeliveryCache(stamp, deliveries, stamps);
+        }
 
-                var now = _utcNow().ToUniversalTime();
-                var nowIso = FormatIso(now);
+        var candidates = workloads.Where(w => !string.Equals(w.Status, "Confirmed", StringComparison.Ordinal)
+            && !string.IsNullOrEmpty(w.Assigned) && HasPendingWork(w, w.Assigned, now, deliveries, stamps)).ToList();
+        if (candidates.Count == 0) return [];
+
+        var results = await _repository.RunInTransactionAsync(async tx =>
+        {
+            var txResults = new List<NotificationResult>();
+            var concurrent = tx.GetMaxAuditSeq() != preSeq;
+            var txDeliveries = concurrent ? tx.GetAllDeliveries() : new HashSet<(string, string)>(deliveries);
+            var txStamps = concurrent ? tx.GetMetaByPrefix("delivery_at:") : new Dictionary<string, string>(stamps, StringComparer.Ordinal);
+            var nowIso = now.ToString("yyyy-MM-ddTHH:mm:ss+00:00");
+
+            async Task<bool> DispatchAsync(
+                string wid, string cycle, string okState, string failAudit, string failState,
+                Dictionary<string, object> auditDetail, Func<Task> send)
+            {
+                try
+                {
+                    await send();
+                    tx.InsertDelivery(wid, cycle, nowIso);
+                    var key = $"delivery_at:{wid}:{cycle}";
+                    tx.SetMeta(key, nowIso);
+                    txDeliveries.Add((wid, cycle));
+                    txStamps[key] = nowIso;
+                    tx.WriteAudit("scheduler", okState, wid, auditDetail);
+                    txResults.Add(new NotificationResult { WorkloadId = wid, State = okState });
+                    return true;
+                }
+                catch (Exception exc) when (IsDeliveryException(exc))
+                {
+                    var failDetail = new Dictionary<string, object>(auditDetail) { ["reason"] = exc.GetType().Name };
+                    tx.WriteAudit("scheduler", failAudit, wid, failDetail);
+                    txResults.Add(new NotificationResult { WorkloadId = wid, State = failState });
+                    return false;
+                }
+            }
+
+            foreach (var candidate in candidates)
+            {
+                var w = concurrent ? _ledger.LoadWorkload(tx, candidate.Id) : candidate;
+                var team = w.Assigned;
+                if (string.Equals(w.Status, "Confirmed", StringComparison.Ordinal) || string.IsNullOrEmpty(team)) continue;
 
                 var initialCycle = $"{w.Revision}:{team}:{w.Status}";
-                var initialDelivered = tx.HasDelivery(w.Id, initialCycle);
-                var initialDeliveredAt = initialDelivered
-                    ? GetDeliveryTimestamp(tx, w.Id, initialCycle)
-                    : null;
+                var initialDelivered = txDeliveries.Contains((w.Id, initialCycle));
+                var initialAt = initialDelivered ? ParseStamp(txStamps, w.Id, initialCycle) : null;
 
-                // 1. Initial review card
                 if (!initialDelivered)
                 {
-                    var payload = BuildAdaptiveCardPayload(w, team, effectiveBase);
-
-                    try
-                    {
-                        if (_cfg.Mode == "azure" || customDeliver is not null)
-                        {
-                            await deliver(_cfg, team, payload, ct);
-                        }
-
-                        tx.InsertDelivery(w.Id, initialCycle, nowIso);
-                        SetDeliveryTimestamp(tx, w.Id, initialCycle, nowIso);
-                        initialDelivered = true;
-                        initialDeliveredAt = now;
-
-                        var state = _cfg.Mode == "demo" ? "demo-card" : "workflow-accepted";
-                        tx.WriteAudit(
-                            "scheduler",
-                            state,
-                            w.Id,
-                            new Dictionary<string, object> { ["team"] = team });
-
-                        workloadResults.Add(new NotificationResult { WorkloadId = w.Id, State = state });
-                    }
-                    catch (Exception exc) when (IsDeliveryException(exc))
-                    {
-                        tx.WriteAudit(
-                            "scheduler",
-                            "notification-failed",
-                            w.Id,
-                            new Dictionary<string, object>
-                            {
-                                ["team"] = team,
-                                ["reason"] = exc.GetType().Name
-                            });
-                        workloadResults.Add(new NotificationResult { WorkloadId = w.Id, State = "failed" });
-                    }
+                    var payload = BuildCard($"Does your team look after {w.Name}?", w, team, effectiveBase, [], "Team");
+                    if (await DispatchAsync(w.Id, initialCycle, _cfg.Mode == "demo" ? "demo-card" : "workflow-accepted",
+                        "notification-failed", "failed", new() { ["team"] = team },
+                        () => _cfg.Mode == "azure" || customDeliver is not null ? deliver(_cfg, team, payload, ct) : Task.CompletedTask))
+                    { initialDelivered = true; initialAt = now; }
                 }
 
-                // 2. Bounded review reminders
-                if (_cfg.ReminderDays.HasValue && initialDelivered && initialDeliveredAt.HasValue)
+                if (_cfg.ReminderDays is { } remDays && initialDelivered && initialAt.HasValue)
                 {
-                    var reminderDays = _cfg.ReminderDays.Value;
-                    var lastDeliveredAt = initialDeliveredAt.Value;
-
-                    for (var reminderNumber = 1; reminderNumber <= MaxReminders; reminderNumber++)
+                    var lastAt = initialAt.Value;
+                    for (var n = 1; n <= MaxReminders; n++)
                     {
-                        var reminderCycle = $"reminder:{w.Revision}:{team}:{w.Status}:{reminderNumber}";
-                        if (tx.HasDelivery(w.Id, reminderCycle))
+                        var cycle = $"reminder:{w.Revision}:{team}:{w.Status}:{n}";
+                        if (txDeliveries.Contains((w.Id, cycle)))
                         {
-                            var previousAt = GetDeliveryTimestamp(tx, w.Id, reminderCycle);
-                            if (!previousAt.HasValue)
-                            {
-                                break;
-                            }
-
-                            lastDeliveredAt = previousAt.Value;
-                            continue;
+                            if (ParseStamp(txStamps, w.Id, cycle) is not { } prev) break;
+                            lastAt = prev; continue;
                         }
-
-                        if (now >= lastDeliveredAt.AddDays(reminderDays))
+                        if (now >= lastAt.AddDays(remDays))
                         {
-                            var reminderPayload = BuildReminderCardPayload(w, team, effectiveBase, reminderNumber);
-                            try
-                            {
-                                if (_cfg.Mode == "azure" || customDeliver is not null)
-                                {
-                                    await deliver(_cfg, team, reminderPayload, ct);
-                                }
-
-                                tx.InsertDelivery(w.Id, reminderCycle, nowIso);
-                                SetDeliveryTimestamp(tx, w.Id, reminderCycle, nowIso);
-
-                                var reminderState = _cfg.Mode == "demo" ? "demo-reminder" : "reminder-accepted";
-                                tx.WriteAudit(
-                                    "scheduler",
-                                    reminderState,
-                                    w.Id,
-                                    new Dictionary<string, object>
-                                    {
-                                        ["team"] = team,
-                                        ["reminder"] = reminderNumber
-                                    });
-
-                                workloadResults.Add(new NotificationResult { WorkloadId = w.Id, State = reminderState });
-                            }
-                            catch (Exception exc) when (IsDeliveryException(exc))
-                            {
-                                tx.WriteAudit(
-                                    "scheduler",
-                                    "reminder-failed",
-                                    w.Id,
-                                    new Dictionary<string, object>
-                                    {
-                                        ["team"] = team,
-                                        ["reminder"] = reminderNumber,
-                                        ["reason"] = exc.GetType().Name
-                                    });
-                                workloadResults.Add(new NotificationResult { WorkloadId = w.Id, State = "reminder-failed" });
-                            }
+                            var payload = BuildCard($"Reminder {n}: Please review {w.Name}", w, team, effectiveBase,
+                                [("Status", w.Status), ("Reminder", $"{n} of {MaxReminders}")], "Team");
+                            await DispatchAsync(w.Id, cycle, _cfg.Mode == "demo" ? "demo-reminder" : "reminder-accepted",
+                                "reminder-failed", "reminder-failed", new() { ["team"] = team, ["reminder"] = n },
+                                () => _cfg.Mode == "azure" || customDeliver is not null ? deliver(_cfg, team, payload, ct) : Task.CompletedTask);
                         }
-
-                        // Send at most one reminder per pass so subsequent reminders remain spaced by reminder_days.
                         break;
                     }
                 }
 
-                // 3. Overdue operations escalation
                 if (!string.IsNullOrWhiteSpace(_cfg.EscalationWorkflowEnv))
                 {
-                    var escalationCycle = $"escalation:{w.Revision}:{team}:{w.Status}";
-                    if (!tx.HasDelivery(w.Id, escalationCycle))
+                    var escCycle = $"escalation:{w.Revision}:{team}:{w.Status}";
+                    if (!txDeliveries.Contains((w.Id, escCycle)) && ShouldEscalate(w, initialAt, now))
                     {
-                        var escalationDays = _cfg.EscalationDays ?? 0;
-                        var overduePastExpiry = string.Equals(w.Status, "Review overdue", StringComparison.Ordinal)
-                            && w.Confirmed is not null
-                            && DateTimeOffset.TryParse(w.Confirmed, out var confirmedAt)
-                            && now >= confirmedAt.AddDays(_cfg.ReviewDays + escalationDays);
-                        var unconfirmedPastWindow = w.Confirmed is null
-                            && initialDeliveredAt.HasValue
-                            && now >= initialDeliveredAt.Value.AddDays(_cfg.ReviewDays + escalationDays);
-
-                        if (overduePastExpiry || unconfirmedPastWindow)
-                        {
-                            var escalationPayload = BuildEscalationCardPayload(w, team, effectiveBase);
-                            try
-                            {
-                                if (customDeliver is not null)
-                                {
-                                    await customDeliver(_cfg, EscalationTargetKey, escalationPayload, ct);
-                                }
-                                else if (_cfg.Mode == "azure")
-                                {
-                                    await SendEscalationCardAsync(_cfg, escalationPayload, ct);
-                                }
-
-                                tx.InsertDelivery(w.Id, escalationCycle, nowIso);
-                                SetDeliveryTimestamp(tx, w.Id, escalationCycle, nowIso);
-
-                                var escalationState = _cfg.Mode == "demo" ? "demo-escalation" : "escalation-accepted";
-                                tx.WriteAudit(
-                                    "scheduler",
-                                    escalationState,
-                                    w.Id,
-                                    new Dictionary<string, object>
-                                    {
-                                        ["team"] = team,
-                                        ["status"] = w.Status
-                                    });
-
-                                workloadResults.Add(new NotificationResult { WorkloadId = w.Id, State = escalationState });
-                            }
-                            catch (Exception exc) when (IsDeliveryException(exc))
-                            {
-                                tx.WriteAudit(
-                                    "scheduler",
-                                    "escalation-failed",
-                                    w.Id,
-                                    new Dictionary<string, object>
-                                    {
-                                        ["team"] = team,
-                                        ["status"] = w.Status,
-                                        ["reason"] = exc.GetType().Name
-                                    });
-                                workloadResults.Add(new NotificationResult { WorkloadId = w.Id, State = "escalation-failed" });
-                            }
-                        }
+                        var payload = BuildCard($"Overdue review escalation: {w.Name}", w, team, effectiveBase,
+                            [("Status", w.Status), ("Last confirmation", w.Confirmed ?? "Never confirmed")], "Assigned team");
+                        await DispatchAsync(w.Id, escCycle, _cfg.Mode == "demo" ? "demo-escalation" : "escalation-accepted",
+                            "escalation-failed", "escalation-failed", new() { ["team"] = team, ["status"] = w.Status },
+                            () => customDeliver is not null ? customDeliver(_cfg, EscalationTargetKey, payload, ct)
+                                : _cfg.Mode == "azure" ? SendEscalationCardAsync(_cfg, payload, ct) : Task.CompletedTask);
                     }
                 }
-
-                return workloadResults;
-            }, ct);
-
-            if (outcomes.Count > 0)
-            {
-                results.AddRange(outcomes);
             }
-        }
 
+            if (_repository.GetDeliveryCacheStamp() is { } afterStamp)
+                _deliveryCache = new DeliveryCache(afterStamp, txDeliveries, txStamps);
+            return txResults;
+        }, ct);
+
+        if (_repository.GetDeliveryCacheStamp() is { } finalStamp && _deliveryCache is { } updated)
+            _deliveryCache = updated with { Stamp = finalStamp };
         return results;
     }
 
-    private static bool IsDeliveryException(Exception exc) =>
-        exc is ValidationException or ArgumentException or IOException or HttpRequestException or InvalidOperationException or TaskCanceledException;
-
-    private static string FormatIso(DateTimeOffset timestamp) =>
-        timestamp.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss+00:00");
-
-    private static string DeliveryTimestampMetaKey(string workloadId, string cycle) =>
-        $"delivery_at:{workloadId}:{cycle}";
-
-    private static DateTimeOffset? GetDeliveryTimestamp(ILedgerTransaction tx, string workloadId, string cycle)
+    private bool HasPendingWork(WorkloadView w, string team, DateTimeOffset now, HashSet<(string, string)> deliveries, Dictionary<string, string> stamps)
     {
-        var raw = tx.GetMeta(DeliveryTimestampMetaKey(workloadId, cycle));
-        return raw is not null && DateTimeOffset.TryParse(raw, out var parsed)
-            ? parsed.ToUniversalTime()
-            : null;
+        var initialCycle = $"{w.Revision}:{team}:{w.Status}";
+        if (!deliveries.Contains((w.Id, initialCycle))) return true;
+        var initialAt = ParseStamp(stamps, w.Id, initialCycle);
+        if (_cfg.ReminderDays is { } remDays && initialAt.HasValue)
+        {
+            var lastAt = initialAt.Value;
+            for (var n = 1; n <= MaxReminders; n++)
+            {
+                var c = $"reminder:{w.Revision}:{team}:{w.Status}:{n}";
+                if (deliveries.Contains((w.Id, c))) { if (ParseStamp(stamps, w.Id, c) is not { } p) break; lastAt = p; continue; }
+                if (now >= lastAt.AddDays(remDays)) return true;
+                break;
+            }
+        }
+        return !string.IsNullOrWhiteSpace(_cfg.EscalationWorkflowEnv)
+            && !deliveries.Contains((w.Id, $"escalation:{w.Revision}:{team}:{w.Status}"))
+            && ShouldEscalate(w, initialAt, now);
     }
 
-    private static void SetDeliveryTimestamp(ILedgerTransaction tx, string workloadId, string cycle, string stampIso) =>
-        tx.SetMeta(DeliveryTimestampMetaKey(workloadId, cycle), stampIso);
+    private bool ShouldEscalate(WorkloadView w, DateTimeOffset? initialAt, DateTimeOffset now)
+    {
+        var days = _cfg.ReviewDays + (_cfg.EscalationDays ?? 0);
+        return (string.Equals(w.Status, "Review overdue", StringComparison.Ordinal)
+                && w.Confirmed is not null && DateTimeOffset.TryParse(w.Confirmed, out var conf) && now >= conf.AddDays(days))
+            || (w.Confirmed is null && initialAt.HasValue && now >= initialAt.Value.AddDays(days));
+    }
 
-    private (string ClassificationLabel, string CriticalityLabel, string OwnerEvidence) DescribeWorkloadFacts(WorkloadView w)
+    private static DateTimeOffset? ParseStamp(Dictionary<string, string> stamps, string wid, string cycle) =>
+        stamps.TryGetValue($"delivery_at:{wid}:{cycle}", out var raw) && DateTimeOffset.TryParse(raw, out var ts) ? ts.ToUniversalTime() : null;
+
+    private static bool IsDeliveryException(Exception e) =>
+        e is ValidationException or ArgumentException or IOException or HttpRequestException or InvalidOperationException or TaskCanceledException;
+
+    internal static string DescribeRisk(WorkloadView w)
+    {
+        if (w.Risk is null) return "No compute resources";
+        if (w.Risk.Reasons.Count == 0) return w.Risk.Level == WorkloadRisk.None ? "No issues found" : w.Risk.Level;
+        return $"{w.Risk.Level} · {w.Risk.Reasons[0]}{(w.Risk.Reasons.Count > 1 ? $" (+{w.Risk.Reasons.Count - 1} more)" : string.Empty)}";
+    }
+
+    private object BuildCard(string heading, WorkloadView w, string team, string baseUrl, (string Title, string Value)[] extraFacts, string teamTitle)
     {
         var clsKey = w.Classification ?? w.SuggestedClassification;
         var critKey = w.Criticality ?? w.SuggestedCriticality;
+        var clsLabel = clsKey is not null && _cfg.Classification.TryGetValue(clsKey, out var cv) ? cv : "Unknown";
+        var critLabel = critKey is not null && _cfg.Criticality.TryGetValue(critKey, out var crv) ? crv : "Unknown";
+        var ownerEv = w.Evidence.TryGetValue("owner", out var votes) && votes.Count > 0
+            ? string.Join(", ", votes.Select(kvp => $"{kvp.Key} ({kvp.Value})")) : "Unknown";
 
-        var clsLabel = clsKey is not null && _cfg.Classification.TryGetValue(clsKey, out var cVal) ? cVal : "Unknown";
-        var critLabel = critKey is not null && _cfg.Criticality.TryGetValue(critKey, out var crVal) ? crVal : "Unknown";
-        var ownerEvidence = w.Evidence.TryGetValue("owner", out var votes) && votes.Count > 0
-            ? string.Join(", ", votes.Select(kvp => $"{kvp.Key} ({kvp.Value})"))
-            : "Unknown";
+        var facts = new List<object> { new { title = teamTitle, value = _cfg.Teams[team].Name } };
+        foreach (var (t, v) in extraFacts) facts.Add(new { title = t, value = v });
+        facts.AddRange([
+            new { title = "Resources", value = w.Members.Count.ToString() },
+            new { title = "Owner evidence", value = ownerEv },
+            new { title = "Data", value = clsLabel },
+            new { title = "Outage impact", value = critLabel },
+            new { title = "Threat risk", value = DescribeRisk(w) }
+        ]);
 
-        return (clsLabel, critLabel, ownerEvidence);
-    }
-
-    /// <summary>Short, card-safe risk line, e.g. "High · .NET 6.0 is end of life since 2024-11-12 (+2 more)".</summary>
-    internal static string DescribeRisk(WorkloadView w)
-    {
-        if (w.Risk is null)
+        return new
         {
-            return "No compute resources";
-        }
-
-        if (w.Risk.Reasons.Count == 0)
-        {
-            return w.Risk.Level == WorkloadRisk.None ? "No issues found" : w.Risk.Level;
-        }
-
-        var more = w.Risk.Reasons.Count > 1 ? $" (+{w.Risk.Reasons.Count - 1} more)" : string.Empty;
-        return $"{w.Risk.Level} · {w.Risk.Reasons[0]}{more}";
-    }
-
-    private object BuildAdaptiveCardPayload(WorkloadView w, string team, string baseUrl)
-    {
-        var (clsLabel, critLabel, ownerEvidence) = DescribeWorkloadFacts(w);
-
-        var card = new
-        {
-            type = "AdaptiveCard",
-            version = "1.4",
-            body = new object[]
+            type = "message",
+            attachments = new object[]
             {
                 new
                 {
-                    type = "TextBlock",
-                    text = $"Does your team look after {w.Name}?",
-                    weight = "Bolder",
-                    wrap = true
-                },
-                new
-                {
-                    type = "FactSet",
-                    facts = new object[]
+                    contentType = "application/vnd.microsoft.card.adaptive",
+                    contentUrl = (string?)null,
+                    content = new
                     {
-                        new { title = "Team", value = _cfg.Teams[team].Name },
-                        new { title = "Resources", value = w.Members.Count.ToString() },
-                        new { title = "Owner evidence", value = ownerEvidence },
-                        new { title = "Data", value = clsLabel },
-                        new { title = "Outage impact", value = critLabel },
-                        new { title = "Threat risk", value = DescribeRisk(w) }
+                        type = "AdaptiveCard", version = "1.4",
+                        body = new object[]
+                        {
+                            new { type = "TextBlock", text = heading, weight = "Bolder", wrap = true },
+                            new { type = "FactSet", facts = facts.ToArray() }
+                        },
+                        actions = new object[] { new { type = "Action.OpenUrl", title = "Review workload", url = $"{baseUrl}/w/{w.Id}" } }
                     }
-                }
-            },
-            actions = new object[]
-            {
-                new
-                {
-                    type = "Action.OpenUrl",
-                    title = "Review workload",
-                    url = $"{baseUrl}/w/{w.Id}"
                 }
             }
         };
-
-        return WrapAdaptiveCard(card);
     }
-
-    private object BuildReminderCardPayload(WorkloadView w, string team, string baseUrl, int reminderNumber)
-    {
-        var (clsLabel, critLabel, ownerEvidence) = DescribeWorkloadFacts(w);
-
-        var card = new
-        {
-            type = "AdaptiveCard",
-            version = "1.4",
-            body = new object[]
-            {
-                new
-                {
-                    type = "TextBlock",
-                    text = $"Reminder {reminderNumber}: Please review {w.Name}",
-                    weight = "Bolder",
-                    wrap = true
-                },
-                new
-                {
-                    type = "FactSet",
-                    facts = new object[]
-                    {
-                        new { title = "Team", value = _cfg.Teams[team].Name },
-                        new { title = "Status", value = w.Status },
-                        new { title = "Reminder", value = $"{reminderNumber} of {MaxReminders}" },
-                        new { title = "Resources", value = w.Members.Count.ToString() },
-                        new { title = "Owner evidence", value = ownerEvidence },
-                        new { title = "Data", value = clsLabel },
-                        new { title = "Outage impact", value = critLabel },
-                        new { title = "Threat risk", value = DescribeRisk(w) }
-                    }
-                }
-            },
-            actions = new object[]
-            {
-                new
-                {
-                    type = "Action.OpenUrl",
-                    title = "Review workload",
-                    url = $"{baseUrl}/w/{w.Id}"
-                }
-            }
-        };
-
-        return WrapAdaptiveCard(card);
-    }
-
-    private object BuildEscalationCardPayload(WorkloadView w, string team, string baseUrl)
-    {
-        var (clsLabel, critLabel, ownerEvidence) = DescribeWorkloadFacts(w);
-
-        var card = new
-        {
-            type = "AdaptiveCard",
-            version = "1.4",
-            body = new object[]
-            {
-                new
-                {
-                    type = "TextBlock",
-                    text = $"Overdue review escalation: {w.Name}",
-                    weight = "Bolder",
-                    wrap = true
-                },
-                new
-                {
-                    type = "FactSet",
-                    facts = new object[]
-                    {
-                        new { title = "Assigned team", value = _cfg.Teams[team].Name },
-                        new { title = "Status", value = w.Status },
-                        new { title = "Last confirmation", value = w.Confirmed ?? "Never confirmed" },
-                        new { title = "Resources", value = w.Members.Count.ToString() },
-                        new { title = "Owner evidence", value = ownerEvidence },
-                        new { title = "Data", value = clsLabel },
-                        new { title = "Outage impact", value = critLabel },
-                        new { title = "Threat risk", value = DescribeRisk(w) }
-                    }
-                }
-            },
-            actions = new object[]
-            {
-                new
-                {
-                    type = "Action.OpenUrl",
-                    title = "Review workload",
-                    url = $"{baseUrl}/w/{w.Id}"
-                }
-            }
-        };
-
-        return WrapAdaptiveCard(card);
-    }
-
-    private static object WrapAdaptiveCard(object card) => new
-    {
-        type = "message",
-        attachments = new object[]
-        {
-            new
-            {
-                contentType = "application/vnd.microsoft.card.adaptive",
-                contentUrl = (string?)null,
-                content = card
-            }
-        }
-    };
 }

@@ -18,49 +18,28 @@ public sealed class ScheduledSyncResult
     public string ExecutedAt { get; init; } = LedgerDatabase.NowIso();
 }
 
-public sealed class ScheduledSyncRunner
+public sealed class ScheduledSyncRunner(LedgerService ledger, NotificationService notifications, ICloudAdapter cloud, CanopyConfig cfg)
 {
-    private readonly LedgerService _ledger;
-    private readonly NotificationService _notifications;
-    private readonly ICloudAdapter _cloud;
-    private readonly CanopyConfig _cfg;
+    private readonly LedgerService _ledger = ledger ?? throw new ArgumentNullException(nameof(ledger));
+    private readonly NotificationService _notifications = notifications ?? throw new ArgumentNullException(nameof(notifications));
+    private readonly ICloudAdapter _cloud = cloud ?? throw new ArgumentNullException(nameof(cloud));
+    private readonly CanopyConfig _cfg = cfg ?? throw new ArgumentNullException(nameof(cfg));
 
-    public ScheduledSyncRunner(
-        LedgerService ledger,
-        NotificationService notifications,
-        ICloudAdapter cloud,
-        CanopyConfig cfg)
+    public async Task<ScheduledSyncResult> ExecuteAsync(CancellationToken ct = default, CardDeliveryDelegate? customDeliver = null)
     {
-        _ledger = ledger ?? throw new ArgumentNullException(nameof(ledger));
-        _notifications = notifications ?? throw new ArgumentNullException(nameof(notifications));
-        _cloud = cloud ?? throw new ArgumentNullException(nameof(cloud));
-        _cfg = cfg ?? throw new ArgumentNullException(nameof(cfg));
-    }
-
-    public async Task<ScheduledSyncResult> ExecuteAsync(
-        CancellationToken ct = default,
-        CardDeliveryDelegate? customDeliver = null)
-    {
-        using var syncActivity = CanopyTelemetry.StartActivity(
-            "canopy.scheduled_sync",
-            trigger: "timer",
-            mode: _cfg.Mode);
-
+        using var syncActivity = CanopyTelemetry.StartActivity("canopy.scheduled_sync", trigger: "timer", mode: _cfg.Mode);
         var sw = Stopwatch.StartNew();
-        int resourcesDiscovered;
+        int discovered;
 
-        using (var scanActivity = CanopyTelemetry.StartActivity(
-            "canopy.scan",
-            trigger: "timer",
-            mode: _cfg.Mode))
+        using (var scanAct = CanopyTelemetry.StartActivity("canopy.scan", trigger: "timer", mode: _cfg.Mode))
         {
             try
             {
-                resourcesDiscovered = await _ledger.ScanAsync(_cloud, ct);
+                discovered = await _ledger.ScanAsync(_cloud, ct);
                 sw.Stop();
-                CanopyTelemetry.RecordScan(resourcesDiscovered, sw.Elapsed.TotalMilliseconds, _cfg.Mode, succeeded: true);
-                scanActivity?.SetTag("canopy.scan.resources", resourcesDiscovered);
-                scanActivity?.SetStatus(ActivityStatusCode.Ok);
+                CanopyTelemetry.RecordScan(discovered, sw.Elapsed.TotalMilliseconds, _cfg.Mode, succeeded: true);
+                scanAct?.SetTag("canopy.scan.resources", discovered);
+                scanAct?.SetStatus(ActivityStatusCode.Ok);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -72,69 +51,49 @@ public sealed class ScheduledSyncRunner
             {
                 sw.Stop();
                 CanopyTelemetry.RecordScan(0, sw.Elapsed.TotalMilliseconds, _cfg.Mode, succeeded: false);
-                CanopyTelemetry.RecordError(scanActivity, ex);
+                CanopyTelemetry.RecordError(scanAct, ex);
                 CanopyTelemetry.RecordError(syncActivity, ex);
-
                 return new ScheduledSyncResult
                 {
-                    ScanSucceeded = false,
-                    NotificationsAttempted = false,
-                    ResourcesDiscovered = 0,
+                    ScanSucceeded = false, NotificationsAttempted = false,
                     ScanDurationMs = sw.Elapsed.TotalMilliseconds,
-                    ErrorType = ex.GetType().Name,
-                    IsTransientConflict = ex is ConflictException,
-                    ExecutedAt = LedgerDatabase.NowIso()
+                    ErrorType = ex.GetType().Name, IsTransientConflict = ex is ConflictException
                 };
             }
         }
 
-        List<NotificationResult> notificationResults;
-        using (var notifyActivity = CanopyTelemetry.StartActivity(
-            "canopy.notify",
-            trigger: "timer",
-            mode: _cfg.Mode))
+        List<NotificationResult> notifResults;
+        using (var notifyAct = CanopyTelemetry.StartActivity("canopy.notify", trigger: "timer", mode: _cfg.Mode))
         {
             try
             {
-                notificationResults = await _notifications.NotifyAsync(customDeliver, ct);
-                CanopyTelemetry.RecordNotifyOutcomes(notificationResults);
-                notifyActivity?.SetTag("canopy.notify.count", notificationResults.Count);
-                notifyActivity?.SetStatus(ActivityStatusCode.Ok);
+                notifResults = await _notifications.NotifyAsync(customDeliver, ct);
+                CanopyTelemetry.RecordNotifyOutcomes(notifResults);
+                notifyAct?.SetTag("canopy.notify.count", notifResults.Count);
+                notifyAct?.SetStatus(ActivityStatusCode.Ok);
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex)
             {
-                CanopyTelemetry.RecordError(notifyActivity, ex);
+                CanopyTelemetry.RecordError(notifyAct, ex);
                 CanopyTelemetry.RecordError(syncActivity, ex);
-
                 return new ScheduledSyncResult
                 {
-                    ScanSucceeded = true,
-                    NotificationsAttempted = true,
-                    ResourcesDiscovered = resourcesDiscovered,
-                    ScanDurationMs = sw.Elapsed.TotalMilliseconds,
-                    ErrorType = ex.GetType().Name,
-                    IsTransientConflict = false,
-                    ExecutedAt = LedgerDatabase.NowIso()
+                    ScanSucceeded = true, NotificationsAttempted = true,
+                    ResourcesDiscovered = discovered, ScanDurationMs = sw.Elapsed.TotalMilliseconds,
+                    ErrorType = ex.GetType().Name
                 };
             }
         }
 
-        syncActivity?.SetTag("canopy.scan.resources", resourcesDiscovered);
-        syncActivity?.SetTag("canopy.notify.count", notificationResults.Count);
+        syncActivity?.SetTag("canopy.scan.resources", discovered);
+        syncActivity?.SetTag("canopy.notify.count", notifResults.Count);
         syncActivity?.SetStatus(ActivityStatusCode.Ok);
-
         return new ScheduledSyncResult
         {
-            ScanSucceeded = true,
-            NotificationsAttempted = true,
-            ResourcesDiscovered = resourcesDiscovered,
-            ScanDurationMs = sw.Elapsed.TotalMilliseconds,
-            NotificationResults = notificationResults,
-            ExecutedAt = LedgerDatabase.NowIso()
+            ScanSucceeded = true, NotificationsAttempted = true,
+            ResourcesDiscovered = discovered, ScanDurationMs = sw.Elapsed.TotalMilliseconds,
+            NotificationResults = notifResults
         };
     }
 }

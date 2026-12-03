@@ -114,7 +114,35 @@ describe("export utilities", () => {
     expect(escapeCsvCell("-cmd")).toBe("'-cmd");
     expect(escapeCsvCell("@HYPERLINK")).toBe("'@HYPERLINK");
     expect(escapeCsvCell("\t=1+1")).toBe("'\t=1+1");
+    expect(escapeCsvCell("\n=1+1")).toBe('"\'\n=1+1"');
     expect(escapeCsvCell("=1,2")).toBe('"\'=1,2"');
+  });
+
+  it("property: neutralizes every formula-trigger leading char and preserves valid RFC 4180 quoting across 500 inputs", () => {
+    let seed = 424242;
+    const next = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed; };
+    const triggers = ["=", "+", "-", "@", "\t", "\r", "\n"];
+    const alphabet = 'abcXYZ0123,"=+-@\t\r\n ';
+
+    for (let i = 0; i < 500; i++) {
+      const trig = triggers[next() % triggers.length];
+      let tail = "";
+      const len = next() % 20;
+      for (let j = 0; j < len; j++) tail += alphabet[next() % alphabet.length];
+      const raw = trig + tail;
+      const escaped = escapeCsvCell(raw);
+
+      // Must start with apostrophe (raw or immediately inside opening quote)
+      const inner = escaped.startsWith('"') && escaped.endsWith('"')
+        ? escaped.slice(1, -1).replace(/""/g, '"')
+        : escaped;
+      expect(inner.startsWith("'")).toBe(true);
+      expect(inner.slice(1)).toBe(raw);
+      // If unquoted, must contain no delimiter/quote/newline
+      if (!escaped.startsWith('"')) {
+        expect(/[",\r\n]/.test(escaped)).toBe(false);
+      }
+    }
   });
 
   it("summarizes public network exposure deterministically", () => {

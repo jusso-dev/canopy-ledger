@@ -14,54 +14,26 @@ public static class CanopyTelemetry
     public static readonly Meter Meter = new(MeterName, Version);
 
     public static readonly Histogram<long> ScanResourcesHistogram = Meter.CreateHistogram<long>(
-        name: "canopy.scan.resources",
-        unit: "{resources}",
-        description: "Number of resources discovered per inventory scan.");
-
+        "canopy.scan.resources", "{resources}", "Number of resources discovered per inventory scan.");
     public static readonly Histogram<double> ScanDurationMsHistogram = Meter.CreateHistogram<double>(
-        name: "canopy.scan.duration_ms",
-        unit: "ms",
-        description: "Duration of inventory scan operations in milliseconds.");
-
+        "canopy.scan.duration_ms", "ms", "Duration of inventory scan operations in milliseconds.");
     public static readonly Counter<long> ApplyOutcomeCounter = Meter.CreateCounter<long>(
-        name: "canopy.apply.outcome",
-        unit: "{resources}",
-        description: "Count of tag plan apply outcomes grouped by normalized result state.");
-
+        "canopy.apply.outcome", "{resources}", "Count of tag plan apply outcomes grouped by normalized result state.");
     public static readonly Counter<long> NotifyOutcomeCounter = Meter.CreateCounter<long>(
-        name: "canopy.notify.outcome",
-        unit: "{notifications}",
-        description: "Count of notification delivery outcomes grouped by normalized result state.");
+        "canopy.notify.outcome", "{notifications}", "Count of notification delivery outcomes grouped by normalized result state.");
 
     public static Activity? StartActivity(string operationName, string? trigger = null, string? mode = null)
     {
         var activity = ActivitySource.StartActivity(operationName, ActivityKind.Internal);
-        if (activity is null)
-        {
-            return null;
-        }
-
-        if (trigger is not null)
-        {
-            activity.SetTag("canopy.trigger", NormalizeTrigger(trigger));
-        }
-
-        if (mode is not null)
-        {
-            activity.SetTag("canopy.mode", NormalizeMode(mode));
-        }
-
+        if (activity is null) return null;
+        if (trigger is not null) activity.SetTag("canopy.trigger", NormalizeTrigger(trigger));
+        if (mode is not null) activity.SetTag("canopy.mode", NormalizeMode(mode));
         return activity;
     }
 
     public static void RecordError(Activity? activity, Exception exception)
     {
-        if (activity is null)
-        {
-            return;
-        }
-
-        // Only attach the exception type name; never attach exception messages, stack traces, URLs, or secrets.
+        if (activity is null) return;
         var errorType = exception.GetType().Name;
         activity.SetTag("error.type", errorType);
         activity.SetStatus(ActivityStatusCode.Error, errorType);
@@ -69,148 +41,61 @@ public static class CanopyTelemetry
 
     public static void RecordScan(int resourceCount, double durationMs, string mode, bool succeeded)
     {
-        var safeCount = resourceCount < 0 ? 0L : resourceCount;
-        var safeDuration = double.IsNaN(durationMs) || double.IsInfinity(durationMs) || durationMs < 0
-            ? 0.0
-            : durationMs;
-        var normalizedMode = NormalizeMode(mode);
-        var outcome = succeeded ? "succeeded" : "failed";
-
-        var tags = new TagList
-        {
-            { "canopy.mode", normalizedMode },
-            { "outcome", outcome }
-        };
-
-        ScanResourcesHistogram.Record(safeCount, tags);
-        ScanDurationMsHistogram.Record(safeDuration, tags);
+        var tags = new TagList { { "canopy.mode", NormalizeMode(mode) }, { "outcome", succeeded ? "succeeded" : "failed" } };
+        ScanResourcesHistogram.Record(Math.Max(0L, resourceCount), tags);
+        ScanDurationMsHistogram.Record(double.IsFinite(durationMs) && durationMs >= 0 ? durationMs : 0.0, tags);
     }
 
     public static void RecordApplyOutcomes(IEnumerable<ApplyOutcome>? outcomes)
     {
-        if (outcomes is null)
-        {
-            return;
-        }
-
-        foreach (var outcome in outcomes)
-        {
-            var normalized = NormalizeApplyOutcome(outcome?.State);
-            ApplyOutcomeCounter.Add(1, new KeyValuePair<string, object?>("outcome", normalized));
-        }
+        if (outcomes is null) return;
+        foreach (var o in outcomes)
+            ApplyOutcomeCounter.Add(1, new KeyValuePair<string, object?>("outcome", NormalizeApplyOutcome(o?.State)));
     }
 
     public static void RecordNotifyOutcomes(IEnumerable<NotificationResult>? results)
     {
-        if (results is null)
-        {
-            return;
-        }
-
-        foreach (var result in results)
-        {
-            var normalized = NormalizeNotifyOutcome(result?.State);
-            NotifyOutcomeCounter.Add(1, new KeyValuePair<string, object?>("outcome", normalized));
-        }
+        if (results is null) return;
+        foreach (var r in results)
+            NotifyOutcomeCounter.Add(1, new KeyValuePair<string, object?>("outcome", NormalizeNotifyOutcome(r?.State)));
     }
 
     public static string NormalizeApplyOutcome(string? state)
     {
-        if (string.IsNullOrWhiteSpace(state))
-        {
-            return "unverified";
-        }
-
-        var trimmed = state.Trim();
-        if (string.Equals(trimmed, "applied", StringComparison.OrdinalIgnoreCase))
-        {
-            return "applied";
-        }
-
-        if (string.Equals(trimmed, "already applied", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(trimmed, "already_applied", StringComparison.OrdinalIgnoreCase))
-        {
-            return "already_applied";
-        }
-
-        if (trimmed.StartsWith("drift", StringComparison.OrdinalIgnoreCase))
-        {
-            return "drift";
-        }
-
-        if (trimmed.StartsWith("skipped", StringComparison.OrdinalIgnoreCase))
-        {
-            return "skipped";
-        }
-
-        if (trimmed.StartsWith("failed", StringComparison.OrdinalIgnoreCase))
-        {
-            return "failed";
-        }
-
-        if (string.Equals(trimmed, "unverified", StringComparison.OrdinalIgnoreCase))
-        {
-            return "unverified";
-        }
-
+        var t = state?.Trim();
+        if (string.IsNullOrEmpty(t)) return "unverified";
+        if (t.Equals("applied", StringComparison.OrdinalIgnoreCase)) return "applied";
+        if (t.Equals("already applied", StringComparison.OrdinalIgnoreCase) || t.Equals("already_applied", StringComparison.OrdinalIgnoreCase)) return "already_applied";
+        if (t.StartsWith("drift", StringComparison.OrdinalIgnoreCase)) return "drift";
+        if (t.StartsWith("skipped", StringComparison.OrdinalIgnoreCase)) return "skipped";
+        if (t.StartsWith("failed", StringComparison.OrdinalIgnoreCase)) return "failed";
         return "unverified";
     }
 
-    public static string NormalizeNotifyOutcome(string? state)
+    // INV-N3 fix: preserve all successful NotificationService outcomes (initial, reminder, escalation) instead of mapping reminders/escalations to "failed".
+    public static string NormalizeNotifyOutcome(string? state) => state?.Trim().ToLowerInvariant() switch
     {
-        if (string.IsNullOrWhiteSpace(state))
-        {
-            return "failed";
-        }
+        "workflow-accepted" or "workflow_accepted" => "workflow_accepted",
+        "demo-card" or "demo_card" => "demo_card",
+        "reminder-accepted" or "reminder_accepted" => "reminder_accepted",
+        "demo-reminder" or "demo_reminder" => "demo_reminder",
+        "escalation-accepted" or "escalation_accepted" => "escalation_accepted",
+        "demo-escalation" or "demo_escalation" => "demo_escalation",
+        _ => "failed"
+    };
 
-        var trimmed = state.Trim();
-        if (string.Equals(trimmed, "workflow-accepted", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(trimmed, "workflow_accepted", StringComparison.OrdinalIgnoreCase))
-        {
-            return "workflow_accepted";
-        }
-
-        if (string.Equals(trimmed, "demo-card", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(trimmed, "demo_card", StringComparison.OrdinalIgnoreCase))
-        {
-            return "demo_card";
-        }
-
-        return "failed";
-    }
-
-    public static string NormalizeMode(string? mode)
+    public static string NormalizeMode(string? mode) => mode?.ToLowerInvariant() switch
     {
-        if (string.Equals(mode, "demo", StringComparison.OrdinalIgnoreCase))
-        {
-            return "demo";
-        }
+        "demo" => "demo",
+        "azure" => "azure",
+        _ => "unknown"
+    };
 
-        if (string.Equals(mode, "azure", StringComparison.OrdinalIgnoreCase))
-        {
-            return "azure";
-        }
-
-        return "unknown";
-    }
-
-    public static string NormalizeTrigger(string? trigger)
+    public static string NormalizeTrigger(string? trigger) => trigger?.ToLowerInvariant() switch
     {
-        if (string.Equals(trigger, "http", StringComparison.OrdinalIgnoreCase))
-        {
-            return "http";
-        }
-
-        if (string.Equals(trigger, "timer", StringComparison.OrdinalIgnoreCase))
-        {
-            return "timer";
-        }
-
-        if (string.Equals(trigger, "startup", StringComparison.OrdinalIgnoreCase))
-        {
-            return "startup";
-        }
-
-        return "unknown";
-    }
+        "http" => "http",
+        "timer" => "timer",
+        "startup" => "startup",
+        _ => "unknown"
+    };
 }
