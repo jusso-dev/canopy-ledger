@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Canopy.Core.Inventory;
 
 namespace Canopy.Core.Cloud;
 
@@ -36,6 +37,17 @@ public sealed class CloudResource
 
     [JsonPropertyName("postureProvenance")]
     public List<string>? PostureProvenance { get; set; }
+
+    /// <summary>Compute catalogue (runtimes, images, network path). Null for non-compute resources.</summary>
+    [JsonIgnore]
+    public ComputeProfile? Compute { get; set; }
+
+    /// <summary>
+    /// True when compute discovery ran but failed this scan. The ledger then keeps the previously stored
+    /// compute profile so a transient Resource Graph error does not invalidate team confirmations.
+    /// </summary>
+    [JsonIgnore]
+    public bool ComputeUnavailable { get; set; }
 }
 
 public interface ICloudAdapter

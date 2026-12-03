@@ -1,0 +1,609 @@
+{
+  "dotnet@6.0.36": [
+    {
+      "id": "CVE-2025-24070",
+      "title": "ASP.NET Core and Visual Studio Elevation of Privilege Vulnerability",
+      "severity": "high",
+      "cvss": 7,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.14",
+        "9.0.3"
+      ],
+      "url": "https://cve.now/CVE-2025-24070"
+    }
+  ],
+  "dotnet@8.0.20": [
+    {
+      "id": "CVE-2026-45491",
+      "title": ".NET Tampering Vulnerability",
+      "severity": "medium",
+      "cvss": 6.2,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.28",
+        "9.0.17",
+        "10.0.9"
+      ],
+      "url": "https://cve.now/CVE-2026-45491"
+    },
+    {
+      "id": "CVE-2026-47302",
+      "title": ".NET Denial of Service Vulnerability",
+      "severity": "high",
+      "cvss": 7.5,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.29",
+        "9.0.18",
+        "10.0.10"
+      ],
+      "url": "https://cve.now/CVE-2026-47302"
+    },
+    {
+      "id": "CVE-2026-50528",
+      "title": ".NET Security Feature Bypass Vulnerability",
+      "severity": "high",
+      "cvss": 8.2,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.29",
+        "9.0.18",
+        "10.0.10"
+      ],
+      "url": "https://cve.now/CVE-2026-50528"
+    },
+    {
+      "id": "CVE-2026-50524",
+      "title": ".NET Framework Denial of Service Vulnerability",
+      "severity": "high",
+      "cvss": 7.5,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.29",
+        "9.0.18",
+        "10.0.10"
+      ],
+      "url": "https://cve.now/CVE-2026-50524"
+    },
+    {
+      "id": "CVE-2026-50651",
+      "title": ".NET Denial of Service Vulnerability",
+      "severity": "high",
+      "cvss": 7.5,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.29",
+        "9.0.18",
+        "10.0.10"
+      ],
+      "url": "https://cve.now/CVE-2026-50651"
+    },
+    {
+      "id": "CVE-2026-50659",
+      "title": ".NET Spoofing Vulnerability",
+      "severity": "medium",
+      "cvss": 6.5,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.29",
+        "9.0.18",
+        "10.0.10"
+      ],
+      "url": "https://cve.now/CVE-2026-50659"
+    },
+    {
+      "id": "CVE-2026-57108",
+      "title": ".NET Denial of Service Vulnerability",
+      "severity": "high",
+      "cvss": 7.5,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.29",
+        "9.0.18",
+        "10.0.10"
+      ],
+      "url": "https://cve.now/CVE-2026-57108"
+    },
+    {
+      "id": "GHSA-P3JP-9V83-76W9",
+      "title": "Microsoft Security Advisory CVE-2026-111497 - .NET Brotli Decoder Out-of-bounds Write Vulnerability",
+      "severity": "high",
+      "cvss": null,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.33",
+        "9.0.22",
+        "10.0.14",
+        "11.0.0-rc.3.26522.148"
+      ],
+      "url": "https://cve.now/GHSA-P3JP-9V83-76W9"
+    },
+    {
+      "id": "CVE-2026-109475",
+      "title": ".NET Denial of Service Vulnerability",
+      "severity": "high",
+      "cvss": 7.5,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.34",
+        "9.0.23",
+        "10.0.15",
+        "11.0.0"
+      ],
+      "url": "https://cve.now/CVE-2026-109475"
+    },
+    {
+      "id": "CVE-2026-96225",
+      "title": ".NET Elevation of Privilege Vulnerability",
+      "severity": "high",
+      "cvss": 7.8,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.32",
+        "9.0.21",
+        "10.0.13",
+        "11.0.0-rc.2"
+      ],
+      "url": "https://cve.now/CVE-2026-96225"
+    },
+    {
+      "id": "CVE-2026-66822",
+      "title": ".NET Information Disclosure Vulnerability",
+      "severity": "medium",
+      "cvss": 5.9,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.32",
+        "9.0.21",
+        "10.0.13",
+        "11.0.0-rc.2"
+      ],
+      "url": "https://cve.now/CVE-2026-66822"
+    },
+    {
+      "id": "CVE-2026-62899",
+      "title": ".NET Security Feature Bypass Vulnerability",
+      "severity": "medium",
+      "cvss": 5.9,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.30",
+        "9.0.19",
+        "10.0.11"
+      ],
+      "url": "https://cve.now/CVE-2026-62899"
+    },
+    {
+      "id": "CVE-2026-69651",
+      "title": ".NET Denial of Service Vulnerability",
+      "severity": "high",
+      "cvss": 7.5,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.32",
+        "9.0.21",
+        "10.0.13",
+        "11.0.0-rc.2"
+      ],
+      "url": "https://cve.now/CVE-2026-69651"
+    },
+    {
+      "id": "CVE-2026-62901",
+      "title": ".NET Denial of Service Vulnerability",
+      "severity": "high",
+      "cvss": 7.5,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.30",
+        "9.0.19",
+        "10.0.11"
+      ],
+      "url": "https://cve.now/CVE-2026-62901"
+    },
+    {
+      "id": "CVE-2026-96231",
+      "title": ".NET Elevation of Privilege Vulnerability",
+      "severity": "high",
+      "cvss": 7.8,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.32",
+        "9.0.21",
+        "10.0.13",
+        "11.0.0-rc.2"
+      ],
+      "url": "https://cve.now/CVE-2026-96231"
+    },
+    {
+      "id": "CVE-2026-96233",
+      "title": "ASP.NET Core Denial of Service Vulnerability",
+      "severity": "high",
+      "cvss": 7.5,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.32",
+        "9.0.21",
+        "10.0.13",
+        "11.0.0-rc.2"
+      ],
+      "url": "https://cve.now/CVE-2026-96233"
+    },
+    {
+      "id": "CVE-2026-58280",
+      "title": ".NET Denial of Service Vulnerability",
+      "severity": "high",
+      "cvss": 7.5,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.32",
+        "9.0.21",
+        "10.0.13",
+        "11.0.0-rc.2"
+      ],
+      "url": "https://cve.now/CVE-2026-58280"
+    },
+    {
+      "id": "CVE-2026-32178",
+      "title": ".NET Spoofing Vulnerability",
+      "severity": "high",
+      "cvss": 7.5,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.26",
+        "9.0.15",
+        "10.0.6"
+      ],
+      "url": "https://cve.now/CVE-2026-32178"
+    },
+    {
+      "id": "CVE-2025-55248",
+      "title": ".NET, .NET Framework, and Visual Studio Information Disclosure Vulnerability",
+      "severity": "medium",
+      "cvss": 4.8,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.21",
+        "9.0.10"
+      ],
+      "url": "https://cve.now/CVE-2025-55248"
+    },
+    {
+      "id": "CVE-2026-62909",
+      "title": ".NET Elevation of Privilege Vulnerability",
+      "severity": "high",
+      "cvss": 7.8,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.30",
+        "9.0.19",
+        "10.0.11"
+      ],
+      "url": "https://cve.now/CVE-2026-62909"
+    },
+    {
+      "id": "CVE-2026-45591",
+      "title": "ASP.NET Core Denial of Service Vulnerability",
+      "severity": "high",
+      "cvss": 7.5,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.28",
+        "9.0.17",
+        "10.0.9"
+      ],
+      "url": "https://cve.now/CVE-2026-45591"
+    },
+    {
+      "id": "CVE-2026-56170",
+      "title": "ASP.NET Core Denial of Service Vulnerability",
+      "severity": "high",
+      "cvss": 7.5,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.26",
+        "9.0.15",
+        "10.0.6"
+      ],
+      "url": "https://cve.now/CVE-2026-56170"
+    },
+    {
+      "id": "CVE-2026-109476",
+      "title": "ASP.NET Core Information Disclosure Vulnerability",
+      "severity": "medium",
+      "cvss": 6.1,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.34",
+        "9.0.23",
+        "10.0.15",
+        "11.0.0"
+      ],
+      "url": "https://cve.now/CVE-2026-109476"
+    },
+    {
+      "id": "CVE-2026-114149",
+      "title": "ASP.NET Core Denial of Service Vulnerability",
+      "severity": "high",
+      "cvss": 7.5,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.34",
+        "9.0.23",
+        "10.0.15",
+        "11.0.0"
+      ],
+      "url": "https://cve.now/CVE-2026-114149"
+    },
+    {
+      "id": "CVE-2026-114146",
+      "title": "ASP.NET Core Elevation of Privilege Vulnerability",
+      "severity": "critical",
+      "cvss": 9,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.34",
+        "9.0.23",
+        "10.0.15",
+        "11.0.0"
+      ],
+      "url": "https://cve.now/CVE-2026-114146"
+    },
+    {
+      "id": "CVE-2026-109478",
+      "title": "ASP.NET Core Denial of Service Vulnerability",
+      "severity": "high",
+      "cvss": 7.5,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.34",
+        "9.0.0-preview.4.24267.6"
+      ],
+      "url": "https://cve.now/CVE-2026-109478"
+    },
+    {
+      "id": "CVE-2026-114147",
+      "title": "ASP.NET Core Denial of Service Vulnerability",
+      "severity": "high",
+      "cvss": 7.5,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.34",
+        "9.0.23",
+        "10.0.15",
+        "11.0.0"
+      ],
+      "url": "https://cve.now/CVE-2026-114147"
+    },
+    {
+      "id": "CVE-2026-70186",
+      "title": "ASP.NET Core Denial of Service Vulnerability",
+      "severity": "high",
+      "cvss": 7.5,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.32",
+        "9.0.21",
+        "10.0.13"
+      ],
+      "url": "https://cve.now/CVE-2026-70186"
+    },
+    {
+      "id": "CVE-2026-70175",
+      "title": "ASP.NET Core Elevation of Privilege Vulnerability",
+      "severity": "high",
+      "cvss": 8.1,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.32",
+        "9.0.21",
+        "10.0.13"
+      ],
+      "url": "https://cve.now/CVE-2026-70175"
+    },
+    {
+      "id": "CVE-2026-96236",
+      "title": "ASP.NET Core Denial of Service Vulnerability",
+      "severity": "high",
+      "cvss": 7.5,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.32",
+        "9.0.21",
+        "10.0.13",
+        "11.0.0-rc.2"
+      ],
+      "url": "https://cve.now/CVE-2026-96236"
+    },
+    {
+      "id": "CVE-2026-42899",
+      "title": "ASP.NET Core Denial of Service Vulnerability",
+      "severity": "high",
+      "cvss": 7.5,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.27",
+        "9.0.16",
+        "10.0.8"
+      ],
+      "url": "https://cve.now/CVE-2026-42899"
+    },
+    {
+      "id": "CVE-2025-55315",
+      "title": "ASP.NET Security Feature Bypass Vulnerability",
+      "severity": "critical",
+      "cvss": 9.9,
+      "kev": false,
+      "exploit": true,
+      "fixedIn": [
+        "8.0.21",
+        "9.0.10",
+        "10.0.0-rc.2.25502.107"
+      ],
+      "url": "https://cve.now/CVE-2025-55315"
+    },
+    {
+      "id": "CVE-2026-70183",
+      "title": "ASP.NET Core Elevation of Privilege Vulnerability",
+      "severity": "high",
+      "cvss": 7.5,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.32",
+        "9.0.21",
+        "10.0.13",
+        "11.0.0-rc.2"
+      ],
+      "url": "https://cve.now/CVE-2026-70183"
+    },
+    {
+      "id": "CVE-2026-88092",
+      "title": "ASP.NET Core Tampering Vulnerability",
+      "severity": "critical",
+      "cvss": 9.4,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.32",
+        "9.0.21",
+        "10.0.13",
+        "11.0.0-rc.2"
+      ],
+      "url": "https://cve.now/CVE-2026-88092"
+    },
+    {
+      "id": "CVE-2026-70196",
+      "title": "ASP.NET Core Denial of Service Vulnerability",
+      "severity": "medium",
+      "cvss": 5.9,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.32",
+        "9.0.21",
+        "10.0.13"
+      ],
+      "url": "https://cve.now/CVE-2026-70196"
+    },
+    {
+      "id": "CVE-2026-26130",
+      "title": "ASP.NET Core Denial of Service Vulnerability",
+      "severity": "high",
+      "cvss": 7.5,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.25",
+        "9.0.14",
+        "10.0.4"
+      ],
+      "url": "https://cve.now/CVE-2026-26130"
+    },
+    {
+      "id": "CVE-2026-70181",
+      "title": "ASP.NET Core Denial of Service Vulnerability",
+      "severity": "high",
+      "cvss": 7.5,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.32",
+        "9.0.21",
+        "10.0.13"
+      ],
+      "url": "https://cve.now/CVE-2026-70181"
+    },
+    {
+      "id": "CVE-2026-70188",
+      "title": "ASP.NET Core Security Feature Bypass Vulnerability",
+      "severity": "critical",
+      "cvss": 9.1,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [
+        "8.0.32",
+        "9.0.21",
+        "10.0.13",
+        "11.0.0-rc.2"
+      ],
+      "url": "https://cve.now/CVE-2026-70188"
+    }
+  ],
+  "nodejs@20.20.2": [
+    {
+      "id": "CVE-2026-111497",
+      "title": "Out-of-Bounds Write in Google Brotli Decoder",
+      "severity": "critical",
+      "cvss": 9.2,
+      "kev": true,
+      "exploit": true,
+      "fixedIn": [],
+      "url": "https://cve.now/CVE-2026-111497"
+    }
+  ],
+  "python@3.12.16": [
+    {
+      "id": "CVE-2026-12345",
+      "title": "Race condition in tempfile.TemporaryDirectory cleanup allows deleting files outside the temporary directory",
+      "severity": "medium",
+      "cvss": 5.9,
+      "kev": false,
+      "exploit": true,
+      "fixedIn": [],
+      "url": "https://cve.now/CVE-2026-12345"
+    },
+    {
+      "id": "CVE-2026-6019",
+      "title": "BaseCookie.js_output() does not neutralize embedded characters",
+      "severity": "low",
+      "cvss": 2.1,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [],
+      "url": "https://cve.now/CVE-2026-6019"
+    },
+    {
+      "id": "CVE-2024-3220",
+      "title": "Default mimetype known files writeable on Windows",
+      "severity": "low",
+      "cvss": 2.3,
+      "kev": false,
+      "exploit": false,
+      "fixedIn": [],
+      "url": "https://cve.now/CVE-2024-3220"
+    }
+  ]
+}

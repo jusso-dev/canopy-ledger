@@ -36,6 +36,9 @@ param teamsWorkflowSecrets = [
   }
 ]
 
+// Runtime CVE lookups for the threat landscape. 'cvenow' needs outbound HTTPS to https://cve.now.
+param cveFeed = 'cvenow'
+
 param logRetentionInDays = 30
 param frontendMinReplicas = 1
 param frontendMaxReplicas = 3

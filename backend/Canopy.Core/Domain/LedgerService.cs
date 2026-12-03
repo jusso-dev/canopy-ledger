@@ -5,6 +5,8 @@ using Azure;
 using Canopy.Core.Cloud;
 using Canopy.Core.Config;
 using Canopy.Core.Data;
+using Canopy.Core.Inventory;
+using Canopy.Core.ThreatIntel;
 
 namespace Canopy.Core.Domain;
 
@@ -21,18 +23,30 @@ public sealed class LedgerService
     private readonly ILedgerRepository _repository;
     private readonly CanopyConfig _cfg;
     private readonly Func<DateTimeOffset> _utcNow;
+    private readonly ThreatIntelService? _threatIntel;
 
-    public LedgerService(LedgerDatabase database, CanopyConfig cfg, Func<DateTimeOffset>? utcNow = null)
-        : this(new SqliteLedgerRepository(database), cfg, utcNow)
+    public LedgerService(
+        LedgerDatabase database,
+        CanopyConfig cfg,
+        Func<DateTimeOffset>? utcNow = null,
+        ThreatIntelService? threatIntel = null)
+        : this(new SqliteLedgerRepository(database), cfg, utcNow, threatIntel)
     {
     }
 
-    public LedgerService(ILedgerRepository repository, CanopyConfig cfg, Func<DateTimeOffset>? utcNow = null)
+    public LedgerService(
+        ILedgerRepository repository,
+        CanopyConfig cfg,
+        Func<DateTimeOffset>? utcNow = null,
+        ThreatIntelService? threatIntel = null)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _cfg = cfg ?? throw new ArgumentNullException(nameof(cfg));
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
+        _threatIntel = threatIntel;
     }
+
+    public ThreatIntelService? ThreatIntel => _threatIntel;
 
     private string NowIso() =>
         _utcNow().ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss+00:00");
@@ -60,6 +74,7 @@ public sealed class LedgerService
         // Finish paging and validate every record before replacing the previous snapshot.
         var groups = new Dictionary<string, List<(ResourceRecord Record, string Label, string Sub)>>(StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        var computeUnavailable = new HashSet<string>(StringComparer.Ordinal);
 
         await foreach (var r in cloud.InventoryAsync(ct))
         {
@@ -93,8 +108,14 @@ public sealed class LedgerService
                 Kind = r.Type,
                 Tags = tags,
                 Posture = postureDetails.PublicNetworkAccess,
-                PostureDetails = postureDetails
+                PostureDetails = postureDetails,
+                Compute = r.Compute
             };
+
+            if (r.ComputeUnavailable)
+            {
+                computeUnavailable.Add(rid);
+            }
 
             if (!groups.TryGetValue(wid, out var list))
             {
@@ -104,12 +125,45 @@ public sealed class LedgerService
             list.Add((record, name, sub));
         }
 
+        // Lifecycle + vulnerability enrichment happens before signatures so end-of-life transitions and
+        // exposure changes invalidate confirmations. Feed failures degrade per runtime, never fail the scan.
+        if (_threatIntel is not null)
+        {
+            var profiles = groups.Values
+                .SelectMany(rows => rows)
+                .Select(x => x.Record.Compute)
+                .OfType<ComputeProfile>()
+                .ToList();
+            await _threatIntel.EnrichAsync(profiles, ct);
+        }
+
         _repository.RunInTransaction(tx =>
         {
             var currentSeq = tx.GetMaxAuditSeq();
             if (currentSeq != baseline)
             {
                 throw new ConflictException("Ledger changed during discovery. Retry the scan.");
+            }
+
+            // Carry forward stored compute profiles when discovery failed, before the snapshot is replaced.
+            if (computeUnavailable.Count > 0)
+            {
+                foreach (var (wid, rows) in groups)
+                {
+                    if (!rows.Any(x => computeUnavailable.Contains(x.Record.Id)))
+                    {
+                        continue;
+                    }
+
+                    var previous = tx.GetWorkloadMembers(wid).ToDictionary(m => m.Id, m => m.Compute, StringComparer.Ordinal);
+                    foreach (var (rec, _, _) in rows)
+                    {
+                        if (computeUnavailable.Contains(rec.Id) && previous.TryGetValue(rec.Id, out var prior))
+                        {
+                            rec.Compute = prior;
+                        }
+                    }
+                }
             }
 
             tx.DeleteAllResources();
@@ -143,7 +197,8 @@ public sealed class LedgerService
                         rec.Name,
                         rec.Kind,
                         CanonicalJson.Dump(rec.Tags),
-                        serializedPosture);
+                        serializedPosture,
+                        ComputeProfile.Serialize(rec.Compute));
                 }
             }
 
@@ -236,6 +291,22 @@ public sealed class LedgerService
             Counts = counts,
             LastScan = lastScan
         };
+    }
+
+    /// <summary>Runtime / CVE / exposure landscape across the workloads the actor can see.</summary>
+    public ThreatLandscapeResponse GetThreatLandscape(bool isOps, IReadOnlySet<string> actorTeams)
+    {
+        var visible = new List<WorkloadView>();
+        foreach (var id in _repository.GetAllWorkloadIdsOrderedByName())
+        {
+            var w = LoadWorkload(id);
+            if (isOps || (w.Assigned is not null && actorTeams.Contains(w.Assigned)))
+            {
+                visible.Add(w);
+            }
+        }
+
+        return ThreatLandscapeBuilder.Build(visible, _cfg, _threatIntel, _repository.GetMeta("last_scan"));
     }
 
     public WorkloadView Decide(
@@ -537,7 +608,8 @@ public sealed class LedgerService
                                     Kind = m.Kind,
                                     Tags = live,
                                     Posture = m.Posture,
-                                    PostureDetails = m.PostureDetails
+                                    PostureDetails = m.PostureDetails,
+                                    Compute = m.Compute
                                 }
                                 : m)
                             .ToList();
@@ -622,7 +694,7 @@ public sealed class LedgerService
             .Select(r =>
             {
                 var details = r.PostureDetails ?? PostureDetails.ParseStored(r.Posture);
-                return new object?[]
+                var item = new List<object?>
                 {
                     r.Id,
                     keys.Select(k => TagHelpers.GetTag(r.Tags, k)).ToArray(),
@@ -631,6 +703,14 @@ public sealed class LedgerService
                     details.NetworkAclDefaultAction,
                     details.DefenderRecommendations
                 };
+
+                // Appended only for compute resources so non-compute signatures stay stable across upgrades.
+                if (r.Compute is not null)
+                {
+                    item.Add(r.Compute.SignatureMaterial());
+                }
+
+                return item.ToArray();
             })
             .OrderBy(x => (string)x[0]!, StringComparer.Ordinal)
             .ToList();
@@ -733,6 +813,13 @@ public sealed class LedgerService
                     w.SuggestedCriticality = suggestion;
                     break;
             }
+        }
+
+        if (w.Members.Any(m => m.Compute is not null))
+        {
+            w.Risk = WorkloadRisk.Combine(w.Members
+                .Where(m => !exclusionSet.Contains(m.Id))
+                .Select(m => m.Compute));
         }
 
         w.Assigned = w.Team is not null && _cfg.Teams.ContainsKey(w.Team)

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Canopy.Core.Data;
+using Canopy.Core.Inventory;
 
 namespace Canopy.Core.Domain;
 
@@ -215,6 +216,10 @@ public sealed class ResourceRecord
     [JsonPropertyName("postureDetails")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PostureDetails? PostureDetails { get; set; }
+
+    [JsonPropertyName("compute")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ComputeProfile? Compute { get; set; }
 }
 
 public sealed class WorkloadView
@@ -278,6 +283,11 @@ public sealed class WorkloadView
 
     [JsonPropertyName("status")]
     public string Status { get; set; } = string.Empty;
+
+    /// <summary>Threat-landscape rating derived from member runtimes, CVEs and exposure. Null when no compute resources.</summary>
+    [JsonPropertyName("risk")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkloadRisk? Risk { get; set; }
 }
 
 public sealed class WorkloadsListResponse

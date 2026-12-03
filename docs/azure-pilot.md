@@ -30,9 +30,16 @@ See [infra/README.md](../infra/README.md) for `az deployment group what-if`, sec
    - Enable the built-in `ScheduledGovernanceSync` `TimerTrigger` by setting `AzureWebJobsStorage`, `CANOPY_SYNC_CRON` (default `0 0 * * * *`), and `AzureWebJobs.ScheduledGovernanceSync.Disabled=false`.
    - Operators can also trigger on-demand runs via `POST /api/ops/scan` and `POST /api/ops/notify`.
 
+## Threat landscape prerequisites
+
+- **RBAC:** no new roles. The compute catalogue uses the existing subscription `Reader` assignment: `Resources` and `AppServiceResources` (site config) in Resource Graph. It never calls `config/appsettings` or `listKeys`.
+- **Egress:** with `CANOPY_CVE_FEED=cvenow` (default in Azure mode) the backend needs outbound HTTPS to `https://cve.now`. The feed is anonymous and rate limited (30 searches/min, 120 reads/min). Lookups are deduplicated per `stack@version` and cached for `CANOPY_CVE_CACHE_HOURS`. On a 429 the scan stops calling the feed and falls back to cached results. If egress is blocked, set `CANOPY_CVE_FEED=off` (Bicep `cveFeed = 'off'`): lifecycle and exposure still work, and CVE cells show "CVE lookup disabled".
+- **Limits:** App Service and Functions expose only major.minor runtimes, so CVEs are evaluated on the latest patch of that line. Exposure does not evaluate NSGs, Azure Firewall, or private DNS. Java, PowerShell, Kubernetes and OS images get lifecycle status only (cve.now has no matching runtime ecosystem yet). For image-level CVEs, use Defender for Containers (already counted under Defender findings).
+
 ## Controlled roll-out checklist
 
 - Open `/w/<id>` in a fresh browser session; verify Entra sign-in (`/.auth/login/aad`) is required, unlisted users see the Access not granted screen (`403`), and signed-in users see their name/UPN, team badges, and `/.auth/logout`.
 - Run **Preflight check** and verify `config`, `database`, `teams_workflows`, `subscriptions`, and `entra_groups` report healthy without exposing any secret values.
 - Confirm a pilot workload, inspect enriched posture signals (`Public network access`, `Private endpoints`, `Network ACLs`, `Defender findings`), exclude a shared resource, preview and apply tags, and verify audit history and unrelated tags remain intact.
+- Open **Threat landscape**. Check that runtime versions match the Portal (Configuration → Stack settings) for a sample of Function Apps and Web Apps, and that a known internet-facing app is classified `Internet (direct)` or `Internet via gateway`. Check that a team reviewer only sees their own workloads.
 - Trigger a governed tag change between preview and apply to confirm `drift: preview again` detection and retryable partial-failure handling.

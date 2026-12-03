@@ -75,6 +75,13 @@ param frontendMinReplicas int = 1
 @maxValue(10)
 param frontendMaxReplicas int = 3
 
+@description('Runtime CVE feed for the threat landscape: cvenow (outbound HTTPS to https://cve.now) or off.')
+@allowed([
+  'cvenow'
+  'off'
+])
+param cveFeed string = 'cvenow'
+
 @description('Resource tags applied to all provisioned resources.')
 param tags object = {
   workload: 'canopy-ledger'
@@ -151,6 +158,7 @@ module containerApps './modules/container-apps.bicep' = {
     logRetentionInDays: logRetentionInDays
     frontendMinReplicas: frontendMinReplicas
     frontendMaxReplicas: frontendMaxReplicas
+    cveFeed: cveFeed
     tags: tags
   }
 }

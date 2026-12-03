@@ -44,7 +44,7 @@ public interface ILedgerTransaction
     string? GetWorkloadSignature(string wid);
     void InsertWorkload(string id, string name, string sub, long revision, string signature);
     void UpdateWorkloadSignatureAndInvalidate(string id, long revision, string signature);
-    void InsertResource(string id, string workload, string name, string kind, string tagsJson, string posture);
+    void InsertResource(string id, string workload, string name, string kind, string tagsJson, string posture, string? computeJson = null);
     void DeleteOrphanWorkloads();
 
     void UpdateWorkloadRedirect(string id, string team, long revision);

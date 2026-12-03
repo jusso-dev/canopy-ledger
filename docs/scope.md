@@ -17,6 +17,8 @@ An on-call engineer can search by Azure resource and find a recently confirmed t
 - **Epic #14 (#22, #23, #24)**: `ILedgerRepository` with SQLite + PostgreSQL (including Entra Managed Identity) providers, `TimerTrigger` scheduled sync with Azurite compose profile, OpenTelemetry tracing/metrics + Application Insights, and live DB `/api/health` readiness probes.
 - **Epic #15 (#25, #26, #27)**: Faceted React register filters, Portal links, CSV/JSON exports, enriched security posture (Private Endpoints, Network ACLs, Defender for Cloud recommendations with provenance and signature invalidation), and bounded Teams review reminders & overdue escalations.
 
+- **Threat landscape**: Compute catalogue (Functions, App Service, Logic Apps Standard, Container Apps, AKS, VMs/VMSS), runtime version detection, network path / exposure classification, endoflife.date lifecycle snapshot, cve.now CVE + CISA KEV matching with ledger caching, explainable per-workload risk, `/api/threats`, Threat landscape page with CSV/JSON export, and Threat risk on Teams review cards.
+
 ## Remaining tenant validation
 
 - **[#11 Validate the pilot in an authorised Azure tenant and Teams channel](https://github.com/jusso-dev/canopy-ledger/issues/11)**: Live customer-tenant acceptance checklist.

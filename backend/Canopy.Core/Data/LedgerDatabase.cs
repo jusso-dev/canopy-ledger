@@ -150,6 +150,13 @@ public sealed class LedgerDatabase
             cmd.ExecuteNonQuery();
         }
 
+        // Additive migration: compute catalogue column (runtimes, images, network path).
+        var hasCompute = ExecuteScalar<long>(conn, "SELECT count(*) FROM pragma_table_info('resources') WHERE name='compute'");
+        if (hasCompute == 0)
+        {
+            ExecuteNonQuery(conn, "ALTER TABLE resources ADD COLUMN compute TEXT");
+        }
+
         // Prevent a live process from opening a fixture database, or crossing tenants.
         var realm = $"{cfg.Mode}:{cfg.TenantId ?? "local"}";
         WithImmediateTransaction(conn, () =>

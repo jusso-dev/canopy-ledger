@@ -12,6 +12,15 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Canopy.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="ThreatIntel\lifecycle.json" LogicalName="Canopy.Core.ThreatIntel.lifecycle.json" />
+    <EmbeddedResource Include="ThreatIntel\demo-vulnerabilities.json" LogicalName="Canopy.Core.ThreatIntel.demo-vulnerabilities.json" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Update="demo.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

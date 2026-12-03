@@ -3,6 +3,7 @@ using System.Text.Json;
 using Canopy.Core.Config;
 using Canopy.Core.Data;
 using Canopy.Core.Domain;
+using Canopy.Core.Inventory;
 
 namespace Canopy.Core.Cloud;
 
@@ -140,12 +141,63 @@ public sealed class DemoCloudAdapter : ICloudAdapter
                 PrivateEndpointCount = privateEndpoints,
                 NetworkAclDefaultAction = aclDefaultAction,
                 DefenderRecommendations = defenderRecs,
-                PostureProvenance = provenance.ToList()
+                PostureProvenance = provenance.ToList(),
+                Compute = DemoCompute(name)
             };
         }
 
         await Task.CompletedTask;
     }
+
+    /// <summary>Synthetic compute catalogue for the local demo: one end-of-life internet-facing app, one behind a WAF.</summary>
+    internal static ComputeProfile? DemoCompute(string name) => name switch
+    {
+        "payroll-web" => new ComputeProfile
+        {
+            HostingKind = "App Service",
+            Os = "Linux",
+            Plan = "asp-payroll",
+            Identity = "SystemAssigned",
+            Runtimes = [new RuntimeRef { Stack = "dotnet", Version = "6.0", Raw = "DOTNETCORE|6.0" }],
+            Network = new NetworkProfile
+            {
+                Exposure = NetworkProfile.ExposureInternetDirect,
+                HttpsOnly = true,
+                MinTlsVersion = "1.2",
+                FtpsState = "FtpsOnly",
+                IpRestrictionCount = 0,
+                AllowsAllIps = true,
+                Paths =
+                [
+                    "Internet → payroll-web (App Service) · all source IPs allowed",
+                    "payroll-web (App Service) → VNet subnet snet-payroll-apps (outbound integration)"
+                ],
+                VnetSubnetId = "snet-payroll-apps"
+            },
+            Provenance = [ComputeDiscovery.Provenance]
+        },
+        "report-api" => new ComputeProfile
+        {
+            HostingKind = "Function App",
+            Os = "Linux",
+            Plan = "flex-reporting",
+            Identity = "UserAssigned",
+            Runtimes = [new RuntimeRef { Stack = "nodejs", Version = "20", Raw = "node|20" }],
+            Network = new NetworkProfile
+            {
+                Exposure = NetworkProfile.ExposureViaGateway,
+                HttpsOnly = true,
+                MinTlsVersion = "1.2",
+                FtpsState = "Disabled",
+                IpRestrictionCount = 1,
+                AllowsAllIps = false,
+                IngressGateways = ["agw-reporting"],
+                Paths = ["Internet → agw-reporting (Application Gateway, WAF) → report-api (Function App)"]
+            },
+            Provenance = [ComputeDiscovery.Provenance]
+        },
+        _ => null
+    };
 
     public Task<Dictionary<string, string>> GetTagsAsync(string resourceId, CancellationToken ct = default)
     {

@@ -8,6 +8,7 @@ using Azure.Identity;
 using Canopy.Core.Config;
 using Canopy.Core.Data;
 using Canopy.Core.Domain;
+using Canopy.Core.Inventory;
 
 namespace Canopy.Core.Cloud;
 
@@ -60,13 +61,15 @@ public sealed class AzureCloudAdapter : ICloudAdapter
     private readonly HttpClient _http;
     private readonly string _armBaseUrl;
     private readonly bool _enableDefenderEnrichment;
+    private readonly bool _enableComputeDiscovery;
 
     public AzureCloudAdapter(
         CanopyConfig cfg,
         HttpClient? httpClient = null,
         IArmTokenProvider? tokenProvider = null,
         string? armBaseUrl = null,
-        bool? enableDefenderEnrichment = null)
+        bool? enableDefenderEnrichment = null,
+        bool? enableComputeDiscovery = null)
     {
         _subscriptions = cfg.Subscriptions;
         _armBaseUrl = (armBaseUrl ?? DefaultArmBaseUrl).TrimEnd('/');
@@ -74,7 +77,11 @@ public sealed class AzureCloudAdapter : ICloudAdapter
         _http = httpClient ?? CreateDefaultHttpClient();
         _enableDefenderEnrichment = enableDefenderEnrichment
             ?? string.Equals(cfg.Mode, "azure", StringComparison.OrdinalIgnoreCase);
+        _enableComputeDiscovery = enableComputeDiscovery
+            ?? string.Equals(cfg.Mode, "azure", StringComparison.OrdinalIgnoreCase);
     }
+
+    private bool Buffers => _enableDefenderEnrichment || _enableComputeDiscovery;
 
     public static HttpClient CreateDefaultHttpClient()
     {
@@ -121,7 +128,7 @@ public sealed class AzureCloudAdapter : ICloudAdapter
                 if (resource is not null)
                 {
                     resource.PostureProvenance = [PostureDetails.SourceResourceGraph];
-                    if (_enableDefenderEnrichment)
+                    if (Buffers)
                     {
                         resources.Add(resource);
                     }
@@ -164,19 +171,44 @@ public sealed class AzureCloudAdapter : ICloudAdapter
             };
         }
 
-        if (!_enableDefenderEnrichment)
+        if (!Buffers)
         {
             yield break;
         }
 
         Dictionary<string, int>? defenderCounts = null;
+        Dictionary<string, ComputeProfile>? compute = null;
         if (resources.Count > 0)
         {
-            defenderCounts = await TryFetchDefenderRecommendationsAsync(url, ct);
+            if (_enableDefenderEnrichment)
+            {
+                defenderCounts = await TryFetchDefenderRecommendationsAsync(url, ct);
+            }
+
+            if (_enableComputeDiscovery)
+            {
+                compute = await TryDiscoverComputeAsync(url, ct);
+            }
         }
 
         foreach (var resource in resources)
         {
+            if (compute is not null
+                && compute.TryGetValue((resource.Id ?? string.Empty).ToLowerInvariant(), out var profile))
+            {
+                resource.Compute = profile;
+            }
+            else if (_enableComputeDiscovery && compute is null)
+            {
+                resource.ComputeUnavailable = true;
+            }
+
+            if (!_enableDefenderEnrichment)
+            {
+                yield return resource;
+                continue;
+            }
+
             if (defenderCounts is { Count: > 0 })
             {
                 var key = (resource.Id ?? string.Empty).ToLowerInvariant();
@@ -190,6 +222,75 @@ public sealed class AzureCloudAdapter : ICloudAdapter
             }
 
             yield return resource;
+        }
+    }
+
+    /// <summary>
+    /// Runs the read-only compute catalogue queries. Returns null (no compute data) if any query fails,
+    /// so a partially visible estate is never reported as a complete runtime inventory.
+    /// </summary>
+    private async Task<Dictionary<string, ComputeProfile>?> TryDiscoverComputeAsync(string url, CancellationToken ct)
+    {
+        try
+        {
+            var rows = new List<List<JsonElement>>();
+            foreach (var query in ComputeDiscovery.AllQueries)
+            {
+                rows.Add(await QueryAllAsync(url, query, ct));
+            }
+
+            return ComputeDiscovery.Build(rows[0], rows[1], rows[2], rows[3], rows[4], rows[5], rows[6]);
+        }
+        catch (Exception ex) when (ex is UpstreamAzureException or JsonException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<List<JsonElement>> QueryAllAsync(string url, string query, CancellationToken ct)
+    {
+        var results = new List<JsonElement>();
+        var options = new Dictionary<string, object>
+        {
+            ["resultFormat"] = "objectArray",
+            ["$top"] = 1000
+        };
+        var seenTokens = new HashSet<string>(StringComparer.Ordinal);
+
+        while (true)
+        {
+            var payload = new Dictionary<string, object>
+            {
+                ["subscriptions"] = _subscriptions,
+                ["query"] = query,
+                ["options"] = options
+            };
+
+            using var doc = await CallAsync(HttpMethod.Post, url, payload, ct);
+            if (!doc.RootElement.TryGetProperty("data", out var dataElem) || dataElem.ValueKind != JsonValueKind.Array)
+            {
+                throw new UpstreamAzureException("Azure Resource Graph response missing data array");
+            }
+
+            results.AddRange(dataElem.EnumerateArray().Select(e => e.Clone()));
+
+            string? skipToken = null;
+            if (doc.RootElement.TryGetProperty("$skipToken", out var tokenElem) && tokenElem.ValueKind == JsonValueKind.String)
+            {
+                skipToken = tokenElem.GetString();
+            }
+
+            if (string.IsNullOrEmpty(skipToken))
+            {
+                return results;
+            }
+
+            if (!seenTokens.Add(skipToken))
+            {
+                throw new UpstreamAzureException("Azure repeated a pagination token");
+            }
+
+            options = new Dictionary<string, object>(options) { ["$skipToken"] = skipToken };
         }
     }
 

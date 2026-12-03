@@ -3,6 +3,7 @@ using Canopy.Core.Cloud;
 using Canopy.Core.Config;
 using Canopy.Core.Data;
 using Canopy.Core.Domain;
+using Canopy.Core.ThreatIntel;
 using Canopy.Functions;
 using Canopy.Functions.Helpers;
 using Microsoft.Azure.Functions.Worker;
@@ -23,9 +24,10 @@ var sessionKey = repository.GetOrCreateSessionKey();
 ICloudAdapter cloudAdapter = cfg.Mode == "demo"
     ? new DemoCloudAdapter(repository, cfg)
     : new AzureCloudAdapter(cfg);
-var ledgerService = new LedgerService(repository, cfg);
+var threatIntel = ThreatIntelFactory.Create(cfg.Mode, repository);
+var ledgerService = new LedgerService(repository, cfg, threatIntel: threatIntel);
 var notificationService = new NotificationService(repository, cfg, ledgerService);
-var preflightService = new PreflightService(cfg, repository);
+var preflightService = new PreflightService(cfg, repository, threatIntel: threatIntel);
 
 // Auto-seed demo inventory on fresh start when requested (default enabled in container demo).
 var autoSeed = Environment.GetEnvironmentVariable("CANOPY_AUTO_SEED_DEMO");

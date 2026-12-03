@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Canopy.Core.Config;
 using Canopy.Core.Domain;
+using Canopy.Core.Inventory;
 using Microsoft.Data.Sqlite;
 
 namespace Canopy.Core.Data;
@@ -256,7 +257,7 @@ public sealed class SqliteLedgerRepository : ILedgerRepository
     {
         var list = new List<ResourceRecord>();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT id, workload, name, kind, tags, posture FROM resources WHERE workload=$wid ORDER BY id";
+        cmd.CommandText = "SELECT id, workload, name, kind, tags, posture, compute FROM resources WHERE workload=$wid ORDER BY id";
         cmd.Parameters.AddWithValue("$wid", wid);
 
         using var reader = cmd.ExecuteReader();
@@ -269,7 +270,8 @@ public sealed class SqliteLedgerRepository : ILedgerRepository
                 Name = reader.GetString(2),
                 Kind = reader.GetString(3),
                 Tags = JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(4)) ?? new Dictionary<string, string>(),
-                Posture = reader.GetString(5)
+                Posture = reader.GetString(5),
+                Compute = ComputeProfile.Parse(reader.IsDBNull(6) ? null : reader.GetString(6))
             });
         }
         return list;
@@ -385,17 +387,18 @@ public sealed class SqliteLedgerRepository : ILedgerRepository
                 ("$id", id));
         }
 
-        public void InsertResource(string id, string workload, string name, string kind, string tagsJson, string posture)
+        public void InsertResource(string id, string workload, string name, string kind, string tagsJson, string posture, string? computeJson = null)
         {
             LedgerDatabase.ExecuteNonQuery(
                 conn,
-                "INSERT INTO resources(id, workload, name, kind, tags, posture) VALUES($id, $wid, $name, $kind, $tags, $posture)",
+                "INSERT INTO resources(id, workload, name, kind, tags, posture, compute) VALUES($id, $wid, $name, $kind, $tags, $posture, $compute)",
                 ("$id", id),
                 ("$wid", workload),
                 ("$name", name),
                 ("$kind", kind),
                 ("$tags", tagsJson),
-                ("$posture", posture));
+                ("$posture", posture),
+                ("$compute", computeJson));
         }
 
         public void DeleteOrphanWorkloads()

@@ -6,6 +6,7 @@ import { ErrorBanner } from "./components/ErrorBanner";
 import { Layout } from "./components/Layout";
 import { AuditHistoryPage } from "./pages/AuditHistoryPage";
 import { TagPlanPage } from "./pages/TagPlanPage";
+import { ThreatLandscapePage } from "./pages/ThreatLandscapePage";
 import { WorkloadDetailPage } from "./pages/WorkloadDetailPage";
 import { WorkloadsPage } from "./pages/WorkloadsPage";
 import type { SessionInfo } from "./types/canopy";
@@ -49,6 +50,7 @@ export function AppRoutes({
         <Route path="/w/:wid" element={<WorkloadDetailPage session={session} />} />
         <Route path="/w/:wid/plan" element={<TagPlanPage session={session} />} />
         <Route path="/audit" element={<AuditHistoryPage session={session} />} />
+        <Route path="/threats" element={<ThreatLandscapePage session={session} />} />
       </Routes>
     </Layout>
   );

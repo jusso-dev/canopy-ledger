@@ -5,6 +5,7 @@ using Azure.Core;
 using Azure.Identity;
 using Canopy.Core.Config;
 using Canopy.Core.Domain;
+using Canopy.Core.Inventory;
 using Npgsql;
 
 namespace Canopy.Core.Data;
@@ -45,6 +46,7 @@ public sealed class PostgresLedgerRepository : ILedgerRepository
             tags TEXT,
             posture TEXT
         );
+        ALTER TABLE resources ADD COLUMN IF NOT EXISTS compute TEXT;
         CREATE INDEX IF NOT EXISTS resources_workload ON resources(workload);
         CREATE TABLE IF NOT EXISTS audit (
             seq BIGSERIAL PRIMARY KEY,
@@ -91,12 +93,12 @@ public sealed class PostgresLedgerRepository : ILedgerRepository
             FROM workloads
             WHERE id = @id
             """;
-        public const string SelectWorkloadMembers = "SELECT id, workload, name, kind, tags, posture FROM resources WHERE workload = @wid ORDER BY id";
+        public const string SelectWorkloadMembers = "SELECT id, workload, name, kind, tags, posture, compute FROM resources WHERE workload = @wid ORDER BY id";
         public const string SelectWorkloadSignature = "SELECT signature FROM workloads WHERE id = @id";
         public const string DeleteAllResources = "DELETE FROM resources";
         public const string InsertWorkload = "INSERT INTO workloads (id, name, sub, revision, signature) VALUES (@id, @name, @sub, @rev, @sig)";
         public const string UpdateWorkloadSignatureAndInvalidate = "UPDATE workloads SET revision = @rev, signature = @sig, confirmed = NULL, reviewer = NULL WHERE id = @id";
-        public const string InsertResource = "INSERT INTO resources (id, workload, name, kind, tags, posture) VALUES (@id, @wid, @name, @kind, @tags, @posture)";
+        public const string InsertResource = "INSERT INTO resources (id, workload, name, kind, tags, posture, compute) VALUES (@id, @wid, @name, @kind, @tags, @posture, @compute)";
         public const string DeleteOrphanWorkloads = "DELETE FROM workloads WHERE id NOT IN (SELECT workload FROM resources WHERE workload IS NOT NULL)";
         public const string UpdateWorkloadRedirect = "UPDATE workloads SET team = @team, revision = @rev, confirmed = NULL, reviewer = NULL WHERE id = @id";
         public const string UpdateWorkloadConfirm = """
@@ -546,7 +548,8 @@ public sealed class PostgresLedgerRepository : ILedgerRepository
                 Name = reader.GetString(2),
                 Kind = reader.GetString(3),
                 Tags = JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(4)) ?? new Dictionary<string, string>(),
-                Posture = reader.GetString(5)
+                Posture = reader.GetString(5),
+                Compute = ComputeProfile.Parse(reader.IsDBNull(6) ? null : reader.GetString(6))
             });
         }
         return list;
@@ -669,7 +672,7 @@ public sealed class PostgresLedgerRepository : ILedgerRepository
                 ("@id", id));
         }
 
-        public void InsertResource(string id, string workload, string name, string kind, string tagsJson, string posture)
+        public void InsertResource(string id, string workload, string name, string kind, string tagsJson, string posture, string? computeJson = null)
         {
             ExecuteNonQuery(
                 conn,
@@ -680,7 +683,8 @@ public sealed class PostgresLedgerRepository : ILedgerRepository
                 ("@name", name),
                 ("@kind", kind),
                 ("@tags", tagsJson),
-                ("@posture", posture));
+                ("@posture", posture),
+                ("@compute", computeJson));
         }
 
         public void DeleteOrphanWorkloads()

@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Canopy.Core.Config;
 using Canopy.Core.Data;
+using Canopy.Core.Inventory;
 
 namespace Canopy.Core.Domain;
 
@@ -358,6 +359,23 @@ public sealed class NotificationService
         return (clsLabel, critLabel, ownerEvidence);
     }
 
+    /// <summary>Short, card-safe risk line, e.g. "High · .NET 6.0 is end of life since 2024-11-12 (+2 more)".</summary>
+    internal static string DescribeRisk(WorkloadView w)
+    {
+        if (w.Risk is null)
+        {
+            return "No compute resources";
+        }
+
+        if (w.Risk.Reasons.Count == 0)
+        {
+            return w.Risk.Level == WorkloadRisk.None ? "No issues found" : w.Risk.Level;
+        }
+
+        var more = w.Risk.Reasons.Count > 1 ? $" (+{w.Risk.Reasons.Count - 1} more)" : string.Empty;
+        return $"{w.Risk.Level} · {w.Risk.Reasons[0]}{more}";
+    }
+
     private object BuildAdaptiveCardPayload(WorkloadView w, string team, string baseUrl)
     {
         var (clsLabel, critLabel, ownerEvidence) = DescribeWorkloadFacts(w);
@@ -384,7 +402,8 @@ public sealed class NotificationService
                         new { title = "Resources", value = w.Members.Count.ToString() },
                         new { title = "Owner evidence", value = ownerEvidence },
                         new { title = "Data", value = clsLabel },
-                        new { title = "Outage impact", value = critLabel }
+                        new { title = "Outage impact", value = critLabel },
+                        new { title = "Threat risk", value = DescribeRisk(w) }
                     }
                 }
             },
@@ -430,7 +449,8 @@ public sealed class NotificationService
                         new { title = "Resources", value = w.Members.Count.ToString() },
                         new { title = "Owner evidence", value = ownerEvidence },
                         new { title = "Data", value = clsLabel },
-                        new { title = "Outage impact", value = critLabel }
+                        new { title = "Outage impact", value = critLabel },
+                        new { title = "Threat risk", value = DescribeRisk(w) }
                     }
                 }
             },
@@ -476,7 +496,8 @@ public sealed class NotificationService
                         new { title = "Resources", value = w.Members.Count.ToString() },
                         new { title = "Owner evidence", value = ownerEvidence },
                         new { title = "Data", value = clsLabel },
-                        new { title = "Outage impact", value = critLabel }
+                        new { title = "Outage impact", value = critLabel },
+                        new { title = "Threat risk", value = DescribeRisk(w) }
                     }
                 }
             },

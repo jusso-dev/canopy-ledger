@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using Canopy.Core.Cloud;
 using Canopy.Core.Config;
 using Canopy.Core.Data;
+using Canopy.Core.ThreatIntel;
 
 namespace Canopy.Core.Domain;
 
@@ -50,6 +51,7 @@ public sealed class PreflightService
     private readonly string _armBaseUrl;
     private readonly Func<string, string?> _getEnvironmentVariable;
     private readonly TimeProvider _timeProvider;
+    private readonly ThreatIntelService? _threatIntel;
 
     public PreflightService(
         CanopyConfig cfg,
@@ -58,7 +60,8 @@ public sealed class PreflightService
         HttpClient? httpClient = null,
         string? armBaseUrl = null,
         Func<string, string?>? getEnvironmentVariable = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        ThreatIntelService? threatIntel = null)
     {
         _cfg = cfg ?? throw new ArgumentNullException(nameof(cfg));
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
@@ -67,6 +70,7 @@ public sealed class PreflightService
         _http = httpClient ?? CreateDefaultHttpClient();
         _getEnvironmentVariable = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _threatIntel = threatIntel;
     }
 
     public static HttpClient CreateDefaultHttpClient()
@@ -92,6 +96,11 @@ public sealed class PreflightService
             CheckEntraGroups()
         };
 
+        if (_threatIntel is not null)
+        {
+            checks.Add(CheckThreatIntel(_threatIntel));
+        }
+
         var overallStatus = "ok";
         if (checks.Any(c => string.Equals(c.Status, "error", StringComparison.Ordinal)))
         {
@@ -108,6 +117,32 @@ public sealed class PreflightService
             Mode = _cfg.Mode,
             CheckedAt = _timeProvider.GetUtcNow().ToString("yyyy-MM-ddTHH:mm:ss+00:00"),
             Checks = checks
+        };
+    }
+
+    private PreflightCheck CheckThreatIntel(ThreatIntelService intel)
+    {
+        var asOf = DateTimeOffset.TryParse(intel.Lifecycle.AsOf, out var parsed) ? parsed : (DateTimeOffset?)null;
+        var ageDays = asOf is null ? (int?)null : (int)(_timeProvider.GetUtcNow() - asOf.Value).TotalDays;
+        var stale = ageDays is null or > 120;
+        var feed = intel.FeedName;
+
+        return new PreflightCheck
+        {
+            Name = "threat_intel",
+            Status = feed is null || stale ? "warning" : "ok",
+            Message = feed is null
+                ? "CVE lookups disabled (CANOPY_CVE_FEED=off); runtime lifecycle only"
+                : stale
+                    ? $"Lifecycle snapshot is {ageDays} days old; run scripts/refresh-lifecycle.py and redeploy"
+                    : $"CVE feed: {feed}; lifecycle snapshot {intel.Lifecycle.AsOf}",
+            Details = new
+            {
+                vulnerabilityFeed = feed,
+                lifecycleSource = intel.Lifecycle.Source,
+                lifecycleSnapshot = intel.Lifecycle.AsOf,
+                lifecycleAgeDays = ageDays
+            }
         };
     }
 

@@ -44,6 +44,87 @@ export interface PostureDetails {
   provenance: string[];
 }
 
+export type LifecycleState = "Supported" | "Ending soon" | "End of life" | "Unknown";
+
+export interface LifecycleStatus {
+  label: string;
+  status: LifecycleState;
+  cycle?: string | null;
+  eolDate?: string | null;
+  latestPatch?: string | null;
+}
+
+export interface VulnerabilityRef {
+  id: string;
+  title: string;
+  severity: "critical" | "high" | "medium" | "low" | "unknown";
+  cvss?: number | null;
+  kev: boolean;
+  exploit: boolean;
+  fixedIn: string[];
+  url?: string | null;
+}
+
+export interface VulnerabilitySummary {
+  source: string;
+  status: "checked" | "not covered" | "unavailable" | "disabled";
+  checkedVersion?: string | null;
+  assumedPatch: boolean;
+  asOf?: string | null;
+  total: number;
+  critical: number;
+  high: number;
+  kev: number;
+  exploited: number;
+  top: VulnerabilityRef[];
+}
+
+export interface RuntimeRef {
+  stack: string;
+  version: string;
+  raw: string;
+  lifecycle?: LifecycleStatus | null;
+  vulnerabilities?: VulnerabilitySummary | null;
+}
+
+export type ExposureClass =
+  | "Internet (direct)"
+  | "Internet (IP restricted)"
+  | "Internet via gateway"
+  | "Private"
+  | "Unknown";
+
+export interface NetworkProfile {
+  exposure: ExposureClass;
+  httpsOnly?: boolean | null;
+  minTlsVersion?: string | null;
+  ftpsState?: string | null;
+  ipRestrictionCount?: number | null;
+  allowsAllIps?: boolean | null;
+  vnetSubnetId?: string | null;
+  publicIp?: boolean | null;
+  ingressGateways: string[];
+  paths: string[];
+}
+
+export interface ComputeProfile {
+  hostingKind: string;
+  os?: string | null;
+  plan?: string | null;
+  identity?: string | null;
+  runtimes: RuntimeRef[];
+  images: string[];
+  network: NetworkProfile;
+  provenance: string[];
+}
+
+export type RiskLevel = "Critical" | "High" | "Medium" | "Low" | "None";
+
+export interface WorkloadRisk {
+  level: RiskLevel;
+  reasons: string[];
+}
+
 export interface ResourceRecord {
   id: string;
   workload: string;
@@ -52,6 +133,7 @@ export interface ResourceRecord {
   tags: Record<string, string>;
   posture: string;
   postureDetails?: PostureDetails | null;
+  compute?: ComputeProfile | null;
 }
 
 export interface WorkloadView {
@@ -75,6 +157,7 @@ export interface WorkloadView {
   suggestedCriticality: string | null;
   assigned: string | null;
   status: string;
+  risk?: WorkloadRisk | null;
 }
 
 export interface WorkloadsListResponse {
@@ -155,4 +238,55 @@ export interface PreflightReport {
   mode: string;
   checkedAt: string;
   checks: PreflightCheck[];
+}
+
+export interface CatalogEntry {
+  resourceId: string;
+  name: string;
+  kind: string;
+  workloadId: string;
+  workloadName: string;
+  subscription: string;
+  team: string | null;
+  criticality: string | null;
+  compute: ComputeProfile;
+  risk: WorkloadRisk;
+}
+
+export interface RuntimeGroup {
+  stack: string;
+  label: string;
+  version: string;
+  lifecycle?: LifecycleStatus | null;
+  vulnerabilities?: VulnerabilitySummary | null;
+  resourceCount: number;
+  internetExposedCount: number;
+  workloads: string[];
+}
+
+export interface TopVulnerability {
+  vulnerability: VulnerabilityRef;
+  runtimes: string[];
+  resourceCount: number;
+  internetExposedCount: number;
+}
+
+export interface ThreatLandscapeSummary {
+  computeResources: number;
+  internetExposed: number;
+  endOfLifeRuntimes: number;
+  endingSoonRuntimes: number;
+  knownExploited: number;
+  criticalOrHigh: number;
+  riskCounts: Record<RiskLevel, number>;
+  exposure: Record<ExposureClass, number>;
+}
+
+export interface ThreatLandscapeResponse {
+  summary: ThreatLandscapeSummary;
+  runtimes: RuntimeGroup[];
+  topVulnerabilities: TopVulnerability[];
+  resources: CatalogEntry[];
+  sources: Record<string, string | null>;
+  lastScan: string | null;
 }

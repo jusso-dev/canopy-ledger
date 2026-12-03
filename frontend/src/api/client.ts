@@ -7,6 +7,7 @@ import type {
   ReviewPayload,
   ScanResponse,
   SessionInfo,
+  ThreatLandscapeResponse,
   WorkloadsListResponse,
   WorkloadView,
 } from "../types/canopy";
@@ -157,5 +158,9 @@ export const api = {
 
   async getPreflight(): Promise<PreflightReport> {
     return request<PreflightReport>("/api/ops/preflight");
+  },
+
+  async getThreatLandscape(): Promise<ThreatLandscapeResponse> {
+    return request<ThreatLandscapeResponse>("/api/threats");
   },
 };

@@ -74,6 +74,13 @@ param frontendMinReplicas int = 1
 @maxValue(10)
 param frontendMaxReplicas int = 3
 
+@description('Runtime CVE feed for the threat landscape: cvenow (outbound HTTPS to https://cve.now) or off.')
+@allowed([
+  'cvenow'
+  'off'
+])
+param cveFeed string = 'cvenow'
+
 @description('Resource tags applied to all resources.')
 param tags object = {}
 
@@ -206,6 +213,11 @@ var backendEnvVars = concat(
     {
       name: 'CANOPY_ALLOW_CONTAINER_DEMO'
       value: 'false'
+    }
+    {
+      // Vulnerability feed for runtime CVE lookups: cvenow (needs outbound HTTPS to cve.now) or off.
+      name: 'CANOPY_CVE_FEED'
+      value: cveFeed
     }
     {
       name: 'AZURE_CLIENT_ID'

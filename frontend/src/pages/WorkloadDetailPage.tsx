@@ -2,6 +2,13 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError, notifyUnauthorized } from "../api/client";
 import { ErrorBanner } from "../components/ErrorBanner";
+import {
+  ExposureBadge,
+  LifecycleBadge,
+  RiskBadge,
+  runtimeLabel,
+  VulnerabilityCell,
+} from "../components/RiskBadges";
 import { StatusBadge } from "../components/StatusBadge";
 import type { ResourceRecord, SessionInfo, WorkloadView } from "../types/canopy";
 
@@ -254,6 +261,111 @@ export function WorkloadDetailPage({ session }: WorkloadDetailPageProps) {
           );
         })}
       </section>
+
+      {workload.risk && (
+        <section aria-labelledby="runtime-heading">
+          <div className="page-header" style={{ marginBottom: "0.5rem" }}>
+            <h2 id="runtime-heading">Runtimes &amp; threat exposure</h2>
+            <RiskBadge level={workload.risk.level} />
+          </div>
+          {workload.risk.reasons.length > 0 && (
+            <ul className="risk-reasons">
+              {workload.risk.reasons.map((r) => (
+                <li key={r}>{r}</li>
+              ))}
+            </ul>
+          )}
+          <div className="table-wrap" style={{ marginTop: "0.75rem" }}>
+            <table>
+              <thead>
+                <tr>
+                  <th>Resource</th>
+                  <th>Runtime</th>
+                  <th>Support</th>
+                  <th>Known vulnerabilities</th>
+                  <th>Network exposure</th>
+                </tr>
+              </thead>
+              <tbody>
+                {workload.members
+                  .filter((m) => m.compute)
+                  .map((m) => {
+                    const c = m.compute!;
+                    const rows = c.runtimes.length > 0 ? c.runtimes : [null];
+                    return rows.map((rt, idx) => (
+                      <tr key={`${m.id}-${rt ? `${rt.stack}@${rt.version}` : "none"}`}>
+                        {idx === 0 && (
+                          <td rowSpan={rows.length}>
+                            <div className="resource-name">{m.name}</div>
+                            <small>
+                              {c.hostingKind}
+                              {c.os ? ` · ${c.os}` : ""}
+                              {c.identity ? ` · ${c.identity} identity` : ""}
+                            </small>
+                            {c.images.map((img) => (
+                              <small key={img} className="rid">
+                                {img}
+                              </small>
+                            ))}
+                          </td>
+                        )}
+                        <td>
+                          {rt ? (
+                            <>
+                              {runtimeLabel(rt)}
+                              <small className="rid">{rt.raw}</small>
+                            </>
+                          ) : (
+                            "Unknown"
+                          )}
+                        </td>
+                        <td>{rt ? <LifecycleBadge lifecycle={rt.lifecycle} /> : "—"}</td>
+                        <td>
+                          {rt ? <VulnerabilityCell v={rt.vulnerabilities} /> : "—"}
+                          {rt?.vulnerabilities?.top.slice(0, 3).map((v) => (
+                            <small key={v.id}>
+                              {v.url ? (
+                                <a href={v.url} target="_blank" rel="noopener noreferrer">
+                                  {v.id}
+                                </a>
+                              ) : (
+                                v.id
+                              )}{" "}
+                              · {v.severity}
+                              {v.kev ? " · KEV" : ""}
+                              {v.fixedIn.length > 0 ? ` · fixed in ${v.fixedIn.join(", ")}` : ""}
+                            </small>
+                          ))}
+                        </td>
+                        {idx === 0 && (
+                          <td rowSpan={rows.length}>
+                            <ExposureBadge exposure={c.network.exposure} />
+                            {c.network.paths.map((p) => (
+                              <small key={p}>{p}</small>
+                            ))}
+                            <small>
+                              {[
+                                c.network.httpsOnly === false ? "HTTP allowed" : c.network.httpsOnly ? "HTTPS only" : null,
+                                c.network.minTlsVersion ? `TLS ≥ ${c.network.minTlsVersion}` : null,
+                                c.network.ftpsState ? `FTP: ${c.network.ftpsState}` : null,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </small>
+                          </td>
+                        )}
+                      </tr>
+                    ));
+                  })}
+              </tbody>
+            </table>
+          </div>
+          <p className="meta-note" style={{ marginTop: "0.6rem" }}>
+            App Service runtimes are patched by the platform, so CVEs are checked against the newest patch of the
+            version line. A clean result doesn't prove the runtime is safe.
+          </p>
+        </section>
+      )}
 
       <section>
         <h2>Workload resources</h2>

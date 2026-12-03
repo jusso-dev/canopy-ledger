@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import { Link, useSearchParams } from "react-router-dom";
 import { api, ApiError, notifyUnauthorized } from "../api/client";
 import { ErrorBanner } from "../components/ErrorBanner";
+import { RiskBadge } from "../components/RiskBadges";
 import { StatusBadge } from "../components/StatusBadge";
 import type { PreflightReport, SessionInfo, WorkloadsListResponse } from "../types/canopy";
 import {
@@ -431,13 +432,14 @@ export function WorkloadsPage({ session }: WorkloadsPageProps) {
               <th>Workload</th>
               <th>Support team</th>
               <th>Review</th>
+              <th>Threat risk</th>
               <th>Resources</th>
             </tr>
           </thead>
           <tbody>
             {loading && !data ? (
               <tr>
-                <td colSpan={4}>Loading workloads...</td>
+                <td colSpan={5}>Loading workloads...</td>
               </tr>
             ) : data && filteredItems.length > 0 ? (
               filteredItems.map((w) => {
@@ -463,13 +465,20 @@ export function WorkloadsPage({ session }: WorkloadsPageProps) {
                     <td>
                       <StatusBadge status={w.status} />
                     </td>
+                    <td>
+                      {w.risk ? (
+                        <RiskBadge level={w.risk.level} title={w.risk.reasons.join("\n") || undefined} />
+                      ) : (
+                        <span className="muted">No compute</span>
+                      )}
+                    </td>
                     <td>{w.members.length}</td>
                   </tr>
                 );
               })
             ) : (
               <tr>
-                <td colSpan={4}>No matching workloads.</td>
+                <td colSpan={5}>No matching workloads.</td>
               </tr>
             )}
           </tbody>

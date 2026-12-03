@@ -344,4 +344,86 @@ describe("WorkloadDetailPage", () => {
     expect(within(sqlRow).getAllByText("Unknown")).toHaveLength(4);
     expect(within(sqlRow).getByText("Resource Graph")).toBeInTheDocument();
   });
+
+  it("shows runtimes, end-of-life status, CVEs and network paths for compute members", async () => {
+    vi.spyOn(api, "getWorkload").mockResolvedValue({
+      ...mockWorkload,
+      risk: { level: "High", reasons: [".NET 6.0 is end of life since 2024-11-12", "Reachable from any internet address"] },
+      members: [
+        {
+          ...mockWorkload.members[0],
+          compute: {
+            hostingKind: "App Service",
+            os: "Linux",
+            plan: "asp-payroll",
+            identity: "SystemAssigned",
+            runtimes: [
+              {
+                stack: "dotnet",
+                version: "6.0",
+                raw: "DOTNETCORE|6.0",
+                lifecycle: { label: ".NET", status: "End of life", eolDate: "2024-11-12", latestPatch: "6.0.36" },
+                vulnerabilities: {
+                  source: "cve.now",
+                  status: "checked",
+                  checkedVersion: "6.0.36",
+                  assumedPatch: true,
+                  total: 1,
+                  critical: 0,
+                  high: 1,
+                  kev: 0,
+                  exploited: 0,
+                  top: [
+                    {
+                      id: "CVE-2025-24070",
+                      title: "ASP.NET Core EoP",
+                      severity: "high",
+                      cvss: 7,
+                      kev: false,
+                      exploit: false,
+                      fixedIn: ["8.0.14", "9.0.3"],
+                      url: "https://cve.now/CVE-2025-24070",
+                    },
+                  ],
+                },
+              },
+            ],
+            images: [],
+            network: {
+              exposure: "Internet (direct)",
+              httpsOnly: true,
+              minTlsVersion: "1.2",
+              ftpsState: "FtpsOnly",
+              ingressGateways: [],
+              paths: ["Internet → payroll-web (App Service) · all source IPs allowed"],
+            },
+            provenance: ["Resource Graph (compute)"],
+          },
+        },
+        ...mockWorkload.members.slice(1),
+      ],
+    });
+
+    renderDetail(reviewerSession);
+
+    expect(await screen.findByRole("heading", { name: "Runtimes & threat exposure" })).toBeInTheDocument();
+    expect(screen.getByText("High risk")).toBeInTheDocument();
+    expect(screen.getByText(".NET 6.0 is end of life since 2024-11-12")).toBeInTheDocument();
+    expect(screen.getByText(".NET 6.0")).toBeInTheDocument();
+    expect(screen.getByText("DOTNETCORE|6.0")).toBeInTheDocument();
+    expect(screen.getByText("End of life · 2024-11-12")).toBeInTheDocument();
+    expect(screen.getByText(/1 CVE · 1 critical\/high/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "CVE-2025-24070" })).toHaveAttribute("href", "https://cve.now/CVE-2025-24070");
+    expect(screen.getByText(/fixed in 8.0.14, 9.0.3/)).toBeInTheDocument();
+    expect(screen.getByText("Internet (direct)")).toBeInTheDocument();
+    expect(screen.getByText("Internet → payroll-web (App Service) · all source IPs allowed")).toBeInTheDocument();
+    expect(screen.getByText("HTTPS only · TLS ≥ 1.2 · FTP: FtpsOnly")).toBeInTheDocument();
+  });
+
+  it("omits the runtime panel when a workload has no compute resources", async () => {
+    vi.spyOn(api, "getWorkload").mockResolvedValue(mockWorkload);
+    renderDetail(reviewerSession);
+    await screen.findByRole("heading", { name: "Workload resources" });
+    expect(screen.queryByRole("heading", { name: "Runtimes & threat exposure" })).not.toBeInTheDocument();
+  });
 });

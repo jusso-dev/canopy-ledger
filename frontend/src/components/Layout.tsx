@@ -64,6 +64,7 @@ export function Layout({
           <div className="header-right">
             <nav aria-label="Main">
               <Link to="/">Workloads</Link>
+              <Link to="/threats">Threat landscape</Link>
               {session.isOperator && <Link to="/audit">Audit history</Link>}
             </nav>
             <div className="identity-group">
