@@ -1,5 +1,7 @@
 # Single-tenant Azure deployment
 
+The deployment guide with every parameter lives at https://jusso-dev.github.io/canopy-ledger/deploy/. This page is the pilot runbook.
+
 Use a dedicated pilot resource group with representative workloads and a nominated reviewer. Azure hosting, Teams workflows, and identity configuration are tenant-operated. Local verification uses synthetic data. Record live tenant acceptance results in [issue #11](https://github.com/jusso-dev/canopy-ledger/issues/11).
 
 ## Infrastructure-as-Code (`infra/`)

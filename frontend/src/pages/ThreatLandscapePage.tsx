@@ -150,7 +150,7 @@ export function ThreatLandscapePage({ session }: ThreatLandscapePageProps) {
                     </dt>
                     <dd>
                       <span
-                        className={`bar bar-${e === "Private" ? "ok" : e === "Unknown" ? "muted" : e === "Internet (direct)" ? "bad" : "warn"}`}
+                        className={`meter meter-${e === "Private" ? "ok" : e === "Unknown" ? "muted" : e === "Internet (direct)" ? "bad" : "warn"}`}
                         style={{ width: `${(count / maxExposure) * 100}%` }}
                         aria-hidden="true"
                       />

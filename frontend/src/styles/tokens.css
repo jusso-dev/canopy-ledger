@@ -1,0 +1,88 @@
+/* Hallmark · genre: modern-minimal · theme: Cobalt · design-system: design.md · designed-as-app
+ * paper: cool light · display: grotesk-sans (Space Grotesk) · accent: electric cobalt (hue 256)
+ * Every colour and font in app.css and the docs site resolves to a token here.
+ */
+:root {
+  /* Paper + ink (cool, never #fff / #000) */
+  --color-paper: oklch(98.5% 0.004 250);
+  --color-paper-2: oklch(96.4% 0.006 250);
+  --color-paper-3: oklch(93.6% 0.009 252);
+  --color-surface: oklch(99.6% 0.002 250);
+  --color-ink: oklch(24% 0.02 258);
+  --color-ink-2: oklch(34% 0.018 257);
+  --color-ink-3: oklch(48% 0.016 256);
+  --color-rule: oklch(90.5% 0.008 252);
+  --color-rule-2: oklch(84% 0.012 254);
+
+  /* The one signal */
+  --color-accent: oklch(52% 0.2 256);
+  --color-accent-hover: oklch(46% 0.19 257);
+  --color-accent-ink: oklch(98.5% 0.004 250);
+  --color-accent-wash: oklch(95.5% 0.03 256);
+  --color-focus: oklch(56% 0.2 256);
+
+  /* Graphite band (header, one dark beat per page) */
+  --color-graphite: oklch(22% 0.016 260);
+  --color-graphite-2: oklch(28% 0.018 260);
+  --color-graphite-rule: oklch(36% 0.02 260);
+  --color-graphite-ink: oklch(94% 0.008 252);
+  --color-graphite-ink-2: oklch(76% 0.014 254);
+  --color-graphite-accent: oklch(74% 0.14 256);
+
+  /* Status — semantic, not decorative */
+  --color-ok: oklch(46% 0.11 155);
+  --color-ok-wash: oklch(95.5% 0.03 155);
+  --color-ok-rule: oklch(84% 0.06 155);
+  --color-warn: oklch(48% 0.11 70);
+  --color-warn-wash: oklch(96% 0.04 85);
+  --color-warn-rule: oklch(84% 0.08 80);
+  --color-bad: oklch(48% 0.17 27);
+  --color-bad-wash: oklch(95.5% 0.03 25);
+  --color-bad-rule: oklch(83% 0.08 25);
+  --color-critical: oklch(40% 0.16 27);
+  --color-critical-ink: oklch(98% 0.01 25);
+  --color-neutral-wash: oklch(95% 0.006 252);
+
+  /* Type */
+  --font-display: "Space Grotesk Variable", "Inter Variable", system-ui, sans-serif;
+  --font-body: "Inter Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.9375rem;
+  --text-md: 1.0625rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.5rem;
+  --text-2xl: clamp(1.75rem, 1.2rem + 1.6vw, 2.25rem);
+  --text-display: clamp(2.1rem, 1.2rem + 3vw, 3.4rem);
+
+  /* 4-pt spacing */
+  --space-3xs: 0.125rem;
+  --space-2xs: 0.25rem;
+  --space-xs: 0.5rem;
+  --space-sm: 0.75rem;
+  --space-md: 1rem;
+  --space-lg: 1.5rem;
+  --space-xl: 2rem;
+  --space-2xl: 3rem;
+  --space-3xl: 4.5rem;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+
+  --rule-hair: 1px solid var(--color-rule);
+  --rule-strong: 1px solid var(--color-rule-2);
+
+  --shadow-lift: 0 1px 2px oklch(24% 0.02 258 / 0.05);
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+
+  --measure: 68ch;
+  --page-max: 1200px;
+}

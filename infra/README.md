@@ -126,3 +126,17 @@ az role assignment create \
   --role "Tag Contributor" \
   --scope "/subscriptions/${INVENTORY_SUBSCRIPTION_ID}/resourceGroups/${PILOT_WORKLOAD_RG}"
 ```
+
+The threat landscape (compute catalogue, runtimes, network paths) uses the same `Reader` assignment. It needs no extra roles.
+
+## Threat-intel egress
+
+`cveFeed` (default `cvenow`) sets `CANOPY_CVE_FEED` on the backend. With `cvenow`, the backend calls `https://cve.now` during scans and sends only runtime stack and version strings. If outbound HTTPS is blocked, allow that host or deploy with:
+
+```sh
+az deployment group create ... --parameters cveFeed=off
+```
+
+With `off`, runtime lifecycle and exposure still work, and CVE cells show "CVE lookup disabled".
+
+Full deployment guide: https://jusso-dev.github.io/canopy-ledger/deploy/

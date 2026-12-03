@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, NavLink, useNavigate } from "react-router-dom";
 import { ENTRA_LOGOUT_URL, SessionExpiredBanner } from "./AuthGate";
 import type { SessionInfo } from "../types/canopy";
 
@@ -63,9 +63,11 @@ export function Layout({
           </Link>
           <div className="header-right">
             <nav aria-label="Main">
-              <Link to="/">Workloads</Link>
-              <Link to="/threats">Threat landscape</Link>
-              {session.isOperator && <Link to="/audit">Audit history</Link>}
+              <NavLink to="/" end>
+                Workloads
+              </NavLink>
+              <NavLink to="/threats">Threat landscape</NavLink>
+              {session.isOperator && <NavLink to="/audit">Audit history</NavLink>}
             </nav>
             <div className="identity-group">
               <span className="actor-chip" title={identityTitle}>

@@ -383,7 +383,7 @@ export function WorkloadDetailPage({ session }: WorkloadDetailPageProps) {
                 <th>Network ACLs</th>
                 <th>Defender findings</th>
                 <th>Source</th>
-                <th>Exclude from tagging</th>
+                <th>Exclude</th>
               </tr>
             </thead>
             <tbody>
